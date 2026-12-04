@@ -11,11 +11,13 @@ const links = [
   { href: '/login', label: 'Login' },
 ]
 
-export default function Nav() {
+// `sticky`: voor pagina's waar de inhoud direct onder het menu begint (de homepage
+// gebruikt de standaard fixed-variant met eigen bovenmarge in de hero).
+export default function Nav({ sticky = false }: { sticky?: boolean }) {
   const [open, setOpen] = useState(false)
 
   return (
-    <nav className="fixed top-0 w-full z-50 bg-white/95 backdrop-blur border-b border-[#E8E2D9]">
+    <nav className={`${sticky ? 'sticky' : 'fixed'} top-0 w-full z-50 bg-white/95 backdrop-blur border-b border-[#E8E2D9]`}>
       <div className="px-6 md:px-10 py-5 flex justify-between items-center">
         <Link href="/" className="font-serif text-xl tracking-[0.15em] text-[#1A1A1A]">ROYAL OAK CLUB</Link>
 

@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import Nav from '@/components/Nav'
 
 export default function FeedbackPage() {
   const [message, setMessage] = useState('')
@@ -43,10 +44,7 @@ export default function FeedbackPage() {
 
   return (
     <main className="min-h-screen bg-[#F8F6F2] text-[#1A1A1A]">
-      <nav className="sticky top-0 z-50 px-6 md:px-10 py-5 flex justify-between items-center bg-white/95 backdrop-blur border-b border-[#E8E2D9]">
-        <Link href="/" className="font-serif text-xl tracking-[0.15em] text-[#1A1A1A]">ROYAL OAK CLUB</Link>
-        <Link href="/" className="text-[11px] tracking-[0.2em] uppercase text-[#888] hover:text-[#C9A84C] transition-colors">← Terug</Link>
-      </nav>
+      <Nav sticky />
 
       <div className="px-6 md:px-10 py-12 max-w-xl mx-auto">
         <p className="text-[10px] tracking-[0.3em] uppercase text-[#C9A84C] mb-2">Feedback</p>
