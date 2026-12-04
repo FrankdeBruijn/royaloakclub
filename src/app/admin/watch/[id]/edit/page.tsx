@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase-server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import ImageUploader from './ImageUploader'
+import { EditFormFields } from '@/components/WatchField'
 
 const STORAGE_URL = "https://tiinckbwtmwrmmpuhfsy.supabase.co/storage/v1/object/public/watch-images"
 
@@ -87,18 +88,7 @@ export default async function EditWatchPage({ params }: { params: Promise<{ id: 
                 <h2 className="text-[10px] tracking-[0.3em] uppercase text-[#C9A84C]">Edit Information</h2>
               </div>
               <div className="p-8 grid grid-cols-2 gap-5">
-                {fields.map(f => (
-                  <div key={f.name} className={f.span ? 'col-span-2' : ''}>
-                    <label className="text-[10px] tracking-[0.2em] uppercase text-[#AAA] block mb-2">{f.label}</label>
-                    {(f as any).textarea ? (
-                    <textarea name={f.name} defaultValue={f.value ?? ''} rows={4}
-                      className="w-full px-4 py-3 border border-[#E8E2D9] focus:border-[#C9A84C] outline-none bg-[#FAFAF8] text-[#1A1A1A] transition-colors text-sm resize-y" />
-                  ) : (
-                    <input name={f.name} defaultValue={f.value ?? ''}
-                      className="w-full px-4 py-3 border border-[#E8E2D9] focus:border-[#C9A84C] outline-none bg-[#FAFAF8] text-[#1A1A1A] transition-colors text-sm" />
-                  )}
-                  </div>
-                ))}
+                <EditFormFields fields={fields} />
                 <div className="col-span-2">
                   <label className="text-[10px] tracking-[0.2em] uppercase text-[#AAA] block mb-2">Image filename</label>
                   <input

@@ -4,6 +4,7 @@ import { useState, useRef } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import WatchField, { movementForCaliber } from '@/components/WatchField'
 
 const STORAGE_URL = "https://tiinckbwtmwrmmpuhfsy.supabase.co/storage/v1/object/public/watch-images"
 
@@ -12,7 +13,7 @@ const FIELDS = [
   { name: 'model_id', label: 'Reference Number', placeholder: '15500ST.OO.1220ST.01' },
   { name: 'type', label: 'Type', placeholder: 'RoyalOak' },
   { name: 'geslacht', label: 'Gender', placeholder: 'Gent' },
-  { name: 'materiaal', label: 'Case Material', placeholder: 'Steel' },
+  { name: 'materiaal', label: 'Case Material', placeholder: 'ST — typ een code of kies' },
   { name: 'diameter_kast', label: 'Case Size (mm)', placeholder: '41' },
   { name: 'type_uurwerk', label: 'Caliber', placeholder: '4302' },
   { name: 'movement', label: 'Movement', placeholder: 'Automatic' },
@@ -35,6 +36,18 @@ export default function NewWatchPage() {
   const extraInputRef = useRef<HTMLInputElement>(null)
   const router = useRouter()
   const supabase = createClient()
+
+  // Caliber gekozen en movement nog leeg? Dan geeft de oude site het movement vanzelf.
+  function setField(name: string, value: string) {
+    setForm(prev => {
+      const next = { ...prev, [name]: value }
+      if (name === 'type_uurwerk' && !prev.movement) {
+        const mv = movementForCaliber(value)
+        if (mv) next.movement = mv
+      }
+      return next
+    })
+  }
 
   function handleMainFile(file: File) {
     setMainFile(file)
@@ -181,12 +194,8 @@ export default function NewWatchPage() {
                 {FIELDS.map(f => (
                   <div key={f.name} className={f.span ? 'col-span-2' : ''}>
                     <label className="text-[10px] tracking-[0.2em] uppercase text-[#AAA] block mb-2">{f.label}</label>
-                    <input
-                      value={form[f.name] || ''}
-                      onChange={e => setForm(prev => ({ ...prev, [f.name]: e.target.value }))}
-                      placeholder={f.placeholder}
-                      className="w-full px-4 py-3 border border-[#E8E2D9] focus:border-[#C9A84C] outline-none bg-[#FAFAF8] text-[#1A1A1A] transition-colors text-sm"
-                    />
+                    <WatchField name={f.name} value={form[f.name] || ''} placeholder={f.placeholder}
+                      onChange={v => setField(f.name, v)} />
                   </div>
                 ))}
                 <div className="col-span-2">
