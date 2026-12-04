@@ -45,10 +45,14 @@ export default function SubmissionsPage() {
   }
 
   async function getImageUrl(filename: string): Promise<string | null> {
-    const res = await fetch(`/api/signed-url?filename=${encodeURIComponent(filename)}`)
-    if (!res.ok) return null
-    const data = await res.json()
-    return data.url || null
+    try {
+      const res = await fetch(`/api/signed-url?filename=${encodeURIComponent(filename)}`)
+      if (!res.ok) return null
+      const data = await res.json()
+      return data.url || null
+    } catch {
+      return null
+    }
   }
 
   async function handleApprove(submission: Submission) {
@@ -58,8 +62,12 @@ export default function SubmissionsPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ submission })
     })
+    const result = await res.json().catch(() => ({}))
     if (res.ok) {
       setSubmissions(prev => prev.filter(s => s.id !== submission.id))
+      if (result.warning) alert(result.warning)
+    } else {
+      alert(`Goedkeuren mislukt: ${result.error || res.status}`)
     }
     setProcessing(null)
   }
@@ -129,9 +137,14 @@ function SubmissionCard({ submission: s, processing, onApprove, onReject, getIma
   getImageUrl: (f: string) => Promise<string | null>
 }) {
   const [imageUrl, setImageUrl] = useState<string | null>(null)
+  const [imageFailed, setImageFailed] = useState(false)
 
   useEffect(() => {
-    if (s.image) getImageUrl(s.image).then(url => setImageUrl(url))
+    if (!s.image) return
+    getImageUrl(s.image).then(url => {
+      if (url) setImageUrl(url)
+      else setImageFailed(true)
+    })
   }, [s.image])
 
   const date = new Date(s.created_at).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' })
@@ -151,9 +164,14 @@ function SubmissionCard({ submission: s, processing, onApprove, onReject, getIma
         <div className="col-span-1">
           <div className="aspect-square bg-[#F8F6F2] rounded-lg overflow-hidden flex items-center justify-center">
             {imageUrl ? (
-              <img src={imageUrl} alt="" className="object-contain p-3 w-full h-full" />
+              <img src={imageUrl} alt="" className="object-contain p-3 w-full h-full"
+                onError={() => { setImageUrl(null); setImageFailed(true) }} />
+            ) : !s.image ? (
+              <span className="text-[10px] text-[#AAA]">Geen foto ingestuurd</span>
+            ) : imageFailed ? (
+              <span className="text-[10px] text-red-400 text-center px-3">Foto laden mislukt<br />({s.image})</span>
             ) : (
-              <span className="text-[10px] text-[#DDD]">Geen foto</span>
+              <span className="text-[10px] text-[#AAA]">Laden…</span>
             )}
           </div>
         </div>

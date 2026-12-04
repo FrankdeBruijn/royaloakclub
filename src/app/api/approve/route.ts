@@ -5,36 +5,41 @@ const SUPABASE_URL = "https://tiinckbwtmwrmmpuhfsy.supabase.co"
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY!
 
 async function copyImage(sourceFilename: string, newFilename: string): Promise<boolean> {
-  const signedRes = await fetch(
-    `${SUPABASE_URL}/storage/v1/object/sign/submissions/${sourceFilename}`,
-    {
+  try {
+    const signedRes = await fetch(
+      `${SUPABASE_URL}/storage/v1/object/sign/submissions/${sourceFilename.split('/').map(encodeURIComponent).join('/')}`,
+      {
+        method: 'POST',
+        headers: {
+          'apikey': SERVICE_KEY,
+          'Authorization': `Bearer ${SERVICE_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ expiresIn: 60 })
+      }
+    )
+    const signedData = await signedRes.json()
+    if (!signedData.signedURL) return false
+
+    const signedUrl = `${SUPABASE_URL}/storage/v1${signedData.signedURL}`
+    const imgRes = await fetch(signedUrl)
+    if (!imgRes.ok) return false
+    const blob = await imgRes.arrayBuffer()
+
+    const uploadRes = await fetch(`${SUPABASE_URL}/storage/v1/object/watch-images/${newFilename}`, {
       method: 'POST',
       headers: {
         'apikey': SERVICE_KEY,
         'Authorization': `Bearer ${SERVICE_KEY}`,
-        'Content-Type': 'application/json'
+        'Content-Type': 'image/jpeg',
+        'x-upsert': 'true'
       },
-      body: JSON.stringify({ expiresIn: 60 })
-    }
-  )
-  const signedData = await signedRes.json()
-  if (!signedData.signedURL) return false
-
-  const signedUrl = `${SUPABASE_URL}/storage/v1${signedData.signedURL}`
-  const imgRes = await fetch(signedUrl)
-  const blob = await imgRes.arrayBuffer()
-
-  const uploadRes = await fetch(`${SUPABASE_URL}/storage/v1/object/watch-images/${newFilename}`, {
-    method: 'POST',
-    headers: {
-      'apikey': SERVICE_KEY,
-      'Authorization': `Bearer ${SERVICE_KEY}`,
-      'Content-Type': 'image/jpeg',
-      'x-upsert': 'true'
-    },
-    body: new Uint8Array(blob)
-  })
-  return uploadRes.ok
+      body: new Uint8Array(blob)
+    })
+    return uploadRes.ok
+  } catch {
+    return false
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -48,16 +53,31 @@ export async function POST(request: NextRequest) {
   const { submission } = await request.json()
   const timestamp = Date.now()
 
-  // Kopieer hoofdfoto
-  let watchImage = null
+  const fail = (error: string) => NextResponse.json({ error }, { status: 500 })
+
+  // Eerst alle foto's kopiëren. Lukt er één niet, dan stoppen we vóór er iets
+  // is aangemaakt en blijft de inzending gewoon in de wachtrij staan.
+  let watchImage: string | null = null
   if (submission.image) {
     const newFilename = `approved_${submission.id}_${timestamp}.jpg`
-    const ok = await copyImage(submission.image, newFilename)
-    if (ok) watchImage = newFilename
+    if (!(await copyImage(submission.image, newFilename))) {
+      return fail(`Hoofdfoto kopiëren mislukt (${submission.image}). Er is niets toegevoegd.`)
+    }
+    watchImage = newFilename
+  }
+
+  const extraFiles: string[] = []
+  const extras: string[] = submission.extra_images || []
+  for (let i = 0; i < extras.length; i++) {
+    const extraFilename = `approved_extra_${submission.id}_${timestamp}_${i}.jpg`
+    if (!(await copyImage(extras[i], extraFilename))) {
+      return fail(`Extra foto ${i + 1} kopiëren mislukt (${extras[i]}). Er is niets toegevoegd.`)
+    }
+    extraFiles.push(extraFilename)
   }
 
   // Voeg toe aan watches
-  const { data: newWatch } = await supabase.from('watches').insert({
+  const { data: newWatch, error: insertError } = await supabase.from('watches').insert({
     modelnaam: submission.modelnaam,
     model_id: submission.model_id,
     type: submission.type,
@@ -74,23 +94,30 @@ export async function POST(request: NextRequest) {
     image: watchImage
   }).select('id').single()
 
-  // Kopieer extra foto's naar watch_images
-  if (newWatch && submission.extra_images && submission.extra_images.length > 0) {
-    for (let i = 0; i < submission.extra_images.length; i++) {
-      const extraFilename = `approved_extra_${submission.id}_${timestamp}_${i}.jpg`
-      const ok = await copyImage(submission.extra_images[i], extraFilename)
-      if (ok) {
-        await supabase.from('watch_images').insert({
-          watch_id: newWatch.id,
-          filename: extraFilename,
-          sort_order: i + 1
-        })
-      }
+  if (insertError || !newWatch) {
+    return fail(`Horloge toevoegen mislukt: ${insertError?.message ?? 'geen resultaat terug'}. De inzending blijft in de wachtrij.`)
+  }
+
+  // Extra foto's koppelen. Het horloge bestaat nu al; bij een fout ruimen we het
+  // weer op, anders maakt opnieuw goedkeuren een dubbel horloge.
+  if (extraFiles.length > 0) {
+    const { error: imgError } = await supabase.from('watch_images').insert(
+      extraFiles.map((filename, i) => ({ watch_id: newWatch.id, filename, sort_order: i + 1 }))
+    )
+    if (imgError) {
+      await supabase.from('watches').delete().eq('id', newWatch.id)
+      return fail(`Extra foto's koppelen mislukt: ${imgError.message}. Er is niets toegevoegd.`)
     }
   }
 
   // Update status
-  await supabase.from('submissions').update({ status: 'approved' }).eq('id', submission.id)
+  const { error: statusError } = await supabase.from('submissions').update({ status: 'approved' }).eq('id', submission.id)
+  if (statusError) {
+    return NextResponse.json({
+      success: true,
+      warning: `Horloge staat erin (id ${newWatch.id}), maar de status van de inzending bijwerken mislukte: ${statusError.message}. Niet nogmaals goedkeuren.`
+    })
+  }
 
   return NextResponse.json({ success: true })
 }
