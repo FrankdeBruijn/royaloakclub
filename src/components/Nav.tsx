@@ -40,7 +40,7 @@ export default function Nav({ sticky = false }: { sticky?: boolean }) {
       </div>
 
       {/* Mobile menu */}
-      <div className={`md:hidden bg-white border-t border-[#E8E2D9] overflow-hidden transition-all duration-300 ${open ? 'max-h-96' : 'max-h-0'}`}>
+      <div className={`md:hidden bg-white border-t border-[#E8E2D9] overflow-hidden transition-all duration-300 ${open ? 'max-h-[34rem]' : 'max-h-0'}`}>
         <div className="px-6 py-4 flex flex-col gap-1">
           {links.map(l => (
             <Link key={l.href} href={l.href} onClick={() => setOpen(false)} className="text-[11px] tracking-[0.2em] uppercase text-[#888] hover:text-[#C9A84C] transition-colors py-3 border-b border-[#F0EDE8]">{l.label}</Link>
