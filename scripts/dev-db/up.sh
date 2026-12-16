@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lokale testomgeving: Postgres + PostgREST met dezelfde tabellen als Supabase, gevuld met de
-# publieke gegevens van de live site + supabase/001_schema.sql + 002_data.sql.
+# publieke gegevens van de live site + supabase/001_schema.sql + 002_data/*.sql.
 # Geen geheimen nodig. Gebruik:
 #   bash scripts/dev-db/up.sh
 #   NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=$(cat scripts/dev-db/data/anon.jwt) npm run dev
@@ -16,7 +16,7 @@ P() { docker exec -i rocdb psql -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
 node scripts/dev-db/seed.mjs > scripts/dev-db/data/seed.sql
 P < scripts/dev-db/data/seed.sql
 P < supabase/001_schema.sql
-P < supabase/002_data.sql
+for f in supabase/002_data/*.sql; do P < "$f"; done
 P < supabase/003_cleanup.sql
 P -c "grant select on all tables in schema public to anon, authenticated; grant all on all tables in schema public to authenticated; grant usage on all sequences in schema public to authenticated;"
 

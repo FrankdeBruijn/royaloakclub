@@ -4,11 +4,11 @@
 //   upload-pakket/watch-files/*     — bijlagen en movement-foto's met leesbare, unieke namen
 // Gebruik: node scripts/export-oude-site.mjs   (vanuit de repo-root)
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, copyFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, copyFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 const OUDE = process.env.OUDE_SITE || join(process.env.HOME, 'Projects/royal-oak-club/oude-site/site')
-const OUT_SQL = 'supabase/002_data.sql'
+const OUT_DIR = 'supabase/002_data'
 const OUT_FILES = 'upload-pakket/watch-files'
 mkdirSync(OUT_FILES, { recursive: true })
 
@@ -27,7 +27,18 @@ function rows(sql) {
 const he = s => String(s ?? '')
   .replace(/&#40;/g, '(').replace(/&#41;/g, ')').replace(/&amp;/g, '&').replace(/&lt;/g, '<')
   .replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ').trim()
-const lit = v => v == null || v === '' ? 'NULL' : `'${String(v).replace(/'/g, "''")}'`
+// De nieuwe site schrijft complications anders dan de oude keuzelijst; hier de canonieke (nieuwe) namen.
+const COMPL = { '10 minute countdown': '10-Minute Countdown', '30 minutes chronograph': '30-Minute Chronograph', '48 month indicator': '48-Month Indicator',
+  'Day Date': 'Day-Date', 'Day - Night indicator': 'Day/Night Indicator', 'Hours minutes': 'Hours & Minutes', 'Hours minutes seconds': 'Hours, Minutes & Seconds',
+  'leap year indication': 'Leap Year Indicator', 'Minute repeater': 'Minute Repeater', 'Moonphase': 'Moon Phase', 'second time zone': 'Second Time Zone', 'week indication': 'Week Indicator' }
+const canon = v => COMPL[v] || v
+// Eén statement = één regel: tekst met regeleinden of backslashes wordt als E'…'-literal geschreven
+const lit = v => {
+  if (v == null || v === '') return 'NULL'
+  const t = String(v)
+  if (!/[\n\r\\]/.test(t)) return `'${t.replace(/'/g, "''")}'`
+  return `E'${t.replace(/\\/g, '\\\\').replace(/'/g, "''").replace(/\r/g, '\\r').replace(/\n/g, '\\n')}'`
+}
 const num = v => v == null || v === '' || Number(v) === 0 ? 'NULL' : String(Number(v))
 const arr = a => a && a.length ? `ARRAY[${a.map(lit).join(',')}]::text[]` : 'NULL'
 
@@ -39,7 +50,7 @@ SELECT JSON_OBJECT(
  'mp', mp.model_polsband_val, 'mpb_code', mpb.materiaal_polsband_code, 'mpb_val', mpb.materiaal_polsband_val,
  'wijzer', p.wijzerplaat, 'breedte', p.breedte_polsband,
  'laatste', p.laatste_jaar_geproduceerd, 'aantal', p.aantal_geproduceerd,
- 'tekst', p.tekst, 'uurwerk', tu.type_uurwerk_val)
+ 'tekst', p.tekst, 'uurwerk', tu.type_uurwerk_val, 'peur', p.prijs_euro, 'pusd', p.prijs_dollar)
 FROM product p
 LEFT JOIN prod_2_materiaal m ON m.materiaal_id=p.materiaal
 LEFT JOIN prod_2_afwerking a ON a.afwerking_id=p.afwerking
@@ -73,7 +84,7 @@ L(`SELECT JSON_OBJECT('a', type_val) FROM prod_2_type ORDER BY type_id`).forEach
 L(`SELECT JSON_OBJECT('a', geslacht_val) FROM prod_2_geslacht ORDER BY geslacht_id`).forEach((r, i) => add('geslacht', r.a, r.a, null, i))
 L(`SELECT JSON_OBJECT('a', productie_status_val) FROM prod_2_productie_status ORDER BY productie_status_val`).forEach((r, i) => add('productie_status', r.a, r.a, null, i))
 L(`SELECT JSON_OBJECT('a', movement_val) FROM prod_2_movement ORDER BY movement_id`).forEach((r, i) => add('movement', r.a, r.a, null, i))
-L(`SELECT JSON_OBJECT('a', complications_val) FROM prod_2_complications ORDER BY complications_val`).forEach((r, i) => add('complication', r.a, r.a, null, i))
+;[...new Set(L(`SELECT JSON_OBJECT('a', complications_val) FROM prod_2_complications ORDER BY complications_val`).map(r => canon(he(r.a))))].forEach((a, i) => add('complication', a, a, null, i))
 L(`SELECT JSON_OBJECT('a', TRIM(stones_val)) FROM prod_2_stones ORDER BY stones_val`).forEach((r, i) => add('stone', r.a, r.a, null, i))
 L(`SELECT JSON_OBJECT('a', modelnaam_val) FROM prod_2_modelnaam ORDER BY modelnaam_val`).forEach((r, i) => add('modelnaam', r.a, r.a, null, i))
 
@@ -94,6 +105,9 @@ for (const p of products) {
   if (p.laatste > 0) parts.push(`laatste_jaar_geproduceerd=${num(p.laatste)}`)
   if (stonesBy[p.id]) parts.push(`stones=${arr(stonesBy[p.id])}`)
   parts.push(`model_nummer=${lit(p.model)}`)
+  // prijzen alleen aanvullen waar de nieuwe site er nog geen heeft
+  if (Number(p.peur) > 0) parts.push(`prijs_euro=case when coalesce(prijs_euro,'') in ('','0') then ${lit(String(Number(p.peur)))} else prijs_euro end`)
+  if (Number(p.pusd) > 0) parts.push(`prijs_dollar=case when coalesce(prijs_dollar,'') in ('','0') then ${lit(String(Number(p.pusd)))} else prijs_dollar end`)
   // beschrijving alleen vullen als de nieuwe site er nog geen heeft
   if (p.tekst && p.tekst.replace(/<[^>]*>|&nbsp;|\s/g, '')) parts.push(`description=coalesce(description, ${lit(p.tekst)})`)
   sql += `update public.watches set ${parts.join(', ')} where id=${p.id};\n`
@@ -102,10 +116,10 @@ for (const p of products) {
 sql += `\n-- movement afleiden uit uurwerktype\n`
 sql += `delete from public.calibers;\n`
 for (const c of calibers) {
-  sql += `insert into public.calibers(name, movement, complications) values (${lit(he(c.name))}, ${lit(he(c.movement))}, ${arr(c.compl ? c.compl.split('|').map(he) : [])});\n`
+  sql += `insert into public.calibers(name, movement, complications) values (${lit(he(c.name))}, ${lit(he(c.movement))}, ${arr(c.compl ? [...new Set(c.compl.split('|').map(he).map(canon))] : [])});\n`
 }
-sql += `update public.watches w set movement = c.movement from public.calibers c where c.name = w.type_uurwerk and w.movement is null and c.movement is not null;\n`
-sql += `update public.watches w set complications = c.complications from public.calibers c where c.name = w.type_uurwerk and w.complications is null and c.complications is not null;\n`
+sql += `update public.watches w set movement = c.movement from public.calibers c where c.name = btrim(w.type_uurwerk) and w.movement is null and c.movement is not null;\n`
+sql += `update public.watches w set complications = c.complications from public.calibers c where c.name = btrim(w.type_uurwerk) and w.complications is null and c.complications is not null;\n`
 
 sql += `\ndelete from public.lookups;\n`
 for (const l of lookups)
@@ -133,8 +147,22 @@ for (const f of files) {
 const SLUGS = { 1: 'home', 3: 'contact', 12: 'history', 13: 'collectors' }
 for (const p of rows(`SELECT JSON_OBJECT('id', id, 'titel', titel, 'tekst', tekst) FROM pagina`)) {
   if (!SLUGS[p.id]) continue
+  // de homepagina-tekst was in de oude site per regel in een eigen <p> afgebroken: samenvoegen tot nette alinea's
+  if (p.id === 1) p.tekst = '<p>This independent Royal Oak website is a tribute to the past and current Royal Oak and Offshore models made by Audemars Piguet. It is a reference and resource guide for collectors and aficionados.</p><p>' + he(p.tekst.split('<div>').pop().replace(/<\/?[^>]+>/g, '').replace(/\\t|\s+/g, ' ')).replace(/^\s+/, '') + '</p>'
   sql += `insert into public.pages(slug, title, body) values (${lit(SLUGS[p.id])}, ${lit(he(p.titel))}, ${lit(p.tekst)}) on conflict (slug) do nothing;\n`
 }
 sql += `commit;\n`
-writeFileSync(OUT_SQL, sql)
+// Opsplitsen: de Supabase SQL-editor verwerkt geen bestanden van 600 KB. Eerst basis (lijsten, uurwerken, bestanden,
+// pagina's), daarna de horloge-updates in blokken van ±100 KB. Elk bestand is een eigen transactie en los te draaien.
+rmSync(OUT_DIR, { recursive: true, force: true })
+mkdirSync(OUT_DIR, { recursive: true })
+const all = sql.split('\n')
+const head = all.filter(l => l.startsWith('--'))
+const updates = all.filter(l => l.startsWith('update public.watches set') && l.includes('model_nummer='))
+const basis = all.filter(l => l && !l.startsWith('--') && l !== 'begin;' && l !== 'commit;' && !updates.includes(l))
+writeFileSync(join(OUT_DIR, '01_basis.sql'), [...head, 'begin;', ...basis, 'commit;', ''].join('\n'))
+let part = 1, buf = [], size = 0
+const flush = () => { if (!buf.length) return; writeFileSync(join(OUT_DIR, `02_horloges_${String(part++).padStart(2, '0')}.sql`), ['begin;', ...buf, 'commit;', ''].join('\n')); buf = []; size = 0 }
+for (const u of updates) { buf.push(u); size += u.length; if (size > 90000) flush() }
+flush()
 console.log({ products: products.length, calibers: calibers.length, lookups: lookups.length, files: files.length, copied, missing })
