@@ -1,142 +1,228 @@
-import { supabase } from '@/lib/supabase'
+import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import GalleryClient from './GalleryClient'
-import BackButton from './BackButton'
+import { cache } from 'react'
+import { supabase, type Watch, type Caliber, type CaliberFile, type WatchFile } from '@/lib/supabase'
+import { decodeHtml, hasText, imageUrl, IMAGES_URL } from '@/lib/format'
 import Nav from '@/components/Nav'
+import Gallery from '@/components/watch/Gallery'
+import SpecTable, { type Spec } from '@/components/watch/SpecTable'
+import ReferenceBreakdown from '@/components/watch/ReferenceBreakdown'
+import Description from '@/components/watch/Description'
+import FileList from '@/components/watch/FileList'
+import MovementImages from '@/components/watch/MovementImages'
+import YouTubeEmbed from '@/components/watch/YouTubeEmbed'
+import RelatedWatches, { WatchPager, type RelatedWatch } from '@/components/watch/RelatedWatches'
+import SectionTitle from '@/components/watch/SectionTitle'
+import { braceletMaterial, caseMetal, clean, money, positive, youtubeId } from '@/components/watch/watch-utils'
+import BackButton from './BackButton'
 
-const STORAGE_URL = "https://tiinckbwtmwrmmpuhfsy.supabase.co/storage/v1/object/public/watch-images"
+export const revalidate = 300
 
-const imageUrl = (path: string) => `${STORAGE_URL}/${path.split('/').map(encodeURIComponent).join('/')}`
+type WatchImage = { id: number; watch_id: number; filename: string; sort_order: number | null }
 
-const decodeHtml = (str: string | null | undefined): string => {
-  if (!str) return ''
-  return str.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+const getWatch = cache(async (rawId: string): Promise<Watch | null> => {
+  if (!/^\d+$/.test(rawId)) return null
+  const { data } = await supabase.from('watches').select('*').eq('id', Number(rawId)).maybeSingle()
+  return (data as Watch | null) ?? null
+})
+
+const isImage = (f: string) => /\.(jpe?g|png|webp|gif|avif)$/i.test(f)
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params
+  const w = await getWatch(id)
+  if (!w) return { title: 'Watch not found — Royal Oak Club' }
+  const name = clean(w.modelnaam) || 'Royal Oak'
+  const title = `${name} ${w.model_id ?? ''}`.trim()
+  const bits = [clean(w.type), clean(w.materiaal), w.jaar_geintroduceerd ? `introduced ${w.jaar_geintroduceerd}` : null].filter(Boolean)
+  const description = `${title}${bits.length ? ` — ${bits.join(', ')}` : ''}. Specifications, caliber and downloads in the Royal Oak Club database.`
+  const img = w.image ? imageUrl(w.image) : undefined
+  return {
+    title: `${title} — Royal Oak Club`,
+    description,
+    openGraph: { title, description, type: 'website', images: img ? [{ url: img }] : undefined },
+    twitter: { card: img ? 'summary_large_image' : 'summary', title, description, images: img ? [img] : undefined },
+  }
 }
 
 export default async function WatchPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const { data: watch } = await supabase.from('watches').select('*').eq('id', id).single()
+  const watch = await getWatch(id)
   if (!watch) notFound()
 
-  const { data: extraImages } = await supabase
-    .from('watch_images')
-    .select('*')
-    .eq('watch_id', id)
-    .order('sort_order', { ascending: true })
+  const wid = watch.id
+  const caliberName = clean(watch.type_uurwerk)
+  const modelName = clean(watch.modelnaam)
 
-  const mainImageUrl = watch.image ? imageUrl(watch.image) : null
-  const extraUrls = (extraImages || []).map(img => `${STORAGE_URL}/${encodeURIComponent(img.filename)}`)
+  const [imgRes, wfRes, calRes, cfRes, sibRes] = await Promise.all([
+    supabase.from('watch_images').select('*').eq('watch_id', wid).order('sort_order', { ascending: true }),
+    supabase.from('watch_files').select('*').eq('watch_id', wid).order('id'),
+    caliberName ? supabase.from('calibers').select('*').eq('name', watch.type_uurwerk!).maybeSingle() : Promise.resolve({ data: null }),
+    caliberName ? supabase.from('caliber_files').select('*').eq('caliber', watch.type_uurwerk!).order('id') : Promise.resolve({ data: null }),
+    watch.modelnaam ? supabase.from('watches').select('id, model_id, image').eq('modelnaam', watch.modelnaam).order('model_id').limit(500) : Promise.resolve({ data: null }),
+  ])
 
-  // Dedupliceer op bestandsnaam. De hoofdfoto (watches.image) staat altijd
-  // vooraan — die is bewust gekozen; daarna AP-referentie foto's, dan de rest
+  const extraImages = (imgRes.data || []) as WatchImage[]
+  const watchFiles = (wfRes.data || []) as WatchFile[]
+  const caliber = (calRes.data || null) as Caliber | null
+  const caliberFiles = (cfRes.data || []) as CaliberFile[]
+  const siblings = (sibRes.data || []) as RelatedWatch[]
+
+  // Galerij: hoofdfoto eerst, dan AP-referentiefoto's, dan de rest (ontdubbeld op bestandsnaam)
+  const mainUrl = watch.image ? imageUrl(watch.image) : null
+  const extraUrls = extraImages.map(i => `${IMAGES_URL}/${encodeURIComponent(i.filename)}`)
   const isApRef = (url: string) => /\/\d{4,6}[A-Za-z]/.test(url)
-  const allRaw = [...(mainImageUrl ? [mainImageUrl] : []), ...extraUrls]
   const seen = new Set<string>()
-  const unique = allRaw.filter(url => {
-    const key = url.split('/').pop()!.toLowerCase()
-    if (seen.has(key)) return false
-    seen.add(key)
+  const unique = [...(mainUrl ? [mainUrl] : []), ...extraUrls].filter(u => {
+    const k = u.split('/').pop()!.toLowerCase()
+    if (seen.has(k)) return false
+    seen.add(k)
     return true
   })
   const [first, ...rest] = unique
-  const allImages = mainImageUrl && first === mainImageUrl
+  const gallery = mainUrl && first === mainUrl
     ? [first, ...rest.filter(isApRef), ...rest.filter(u => !isApRef(u))]
     : [...unique.filter(isApRef), ...unique.filter(u => !isApRef(u))]
 
-  const fullReference = watch.model_id
+  const reference = clean(watch.model_id)
+  const complications = (watch.complications?.length ? watch.complications : caliber?.complications) || []
+  const movement = clean(watch.movement) || clean(caliber?.movement)
+  const caseSize = positive(watch.diameter_kast)
+  const braceletSize = positive(watch.breedte_polsband)
+  const units = positive(watch.limited_edition)
+  const priceEu = money(watch.prijs_euro, '€')
+  const priceUs = money(watch.prijs_dollar, '$')
+  const type = clean(watch.type)
 
-  const specs = [
-    { label: 'Reference', value: fullReference },
-    { label: 'Type', value: decodeHtml(watch.type) },
-    { label: 'Gender', value: decodeHtml(watch.geslacht) },
-    { label: 'Case Material', value: decodeHtml(watch.materiaal) },
-    { label: 'Case Size', value: watch.diameter_kast ? `${watch.diameter_kast}mm` : null },
-    { label: 'Caliber', value: decodeHtml(watch.type_uurwerk) },
-    { label: 'Movement', value: decodeHtml(watch.movement) },
-    { label: 'Status', value: decodeHtml(watch.productie_status) },
-    { label: 'Limited Edition', value: watch.limited_edition ? (watch.limited_edition === 1 ? 'Piece unique' : `${watch.limited_edition.toLocaleString()} pieces`) : null },
-    { label: 'Year Introduced', value: watch.jaar_geintroduceerd },
-    { label: 'Price EU', value: watch.prijs_euro ? `€${parseInt(watch.prijs_euro).toLocaleString()}` : null },
-    { label: 'Price USA', value: watch.prijs_dollar ? `$${parseInt(watch.prijs_dollar).toLocaleString()}` : null },
+  const refParts = [
+    { label: 'Model', value: clean(watch.model_nummer) || reference },
+    { label: 'Material', value: caseMetal(watch.materiaal)?.match(/\(([^)]+)\)$/)?.[1] || clean(watch.materiaal) },
+    { label: 'Finish', value: clean(watch.afwerking_code) },
+    { label: 'Bracelet', value: clean(watch.model_polsband) },
+    { label: 'Bracelet material', value: clean(watch.materiaal_polsband_code) },
+    { label: 'Dial', value: clean(watch.wijzerplaat) },
   ]
+  const composed = refParts.every(p => p.value) ? refParts.map(p => p.value).join('.') : reference
+
+  const specs: Spec[] = [
+    { label: 'Model', value: reference },
+    { label: 'Name', value: modelName },
+    { label: 'Type', value: type },
+    { label: 'Gender', value: clean(watch.geslacht) },
+    { label: 'Case metal', value: caseMetal(watch.materiaal) },
+    { label: 'Surface finish', value: (() => { const a = clean(watch.afwerking), c = clean(watch.afwerking_code); return a && c && !a.endsWith(`(${c})`) ? `${a} (${c})` : a || c || null })() },
+    { label: 'Bracelet material', value: braceletMaterial(watch.materiaal_polsband, watch.materiaal_polsband_code) },
+    { label: 'Bracelet size', value: braceletSize ? `${braceletSize}mm` : null },
+    { label: 'Case size', value: caseSize ? `${caseSize}mm` : null },
+    { label: 'Caliber', value: caliberName },
+    { label: 'Movement', value: movement },
+    { label: 'Complications', value: complications.map(c => decodeHtml(c)) },
+    { label: 'Stones', value: (watch.stones || []).map(s => decodeHtml(s)) },
+    { label: 'Units', value: units ? units.toLocaleString('en-US') : null },
+    { label: 'Status', value: clean(watch.productie_status) },
+    { label: 'Year introduced', value: positive(watch.jaar_geintroduceerd) },
+    { label: 'Year last made', value: positive(watch.laatste_jaar_geproduceerd) },
+  ]
+
+  const movementImages = caliberFiles.filter(f => f.kind === 'image' && isImage(f.filename))
+  const movementDownloads = caliberFiles.filter(f => f.kind === 'download')
+  const ytId = youtubeId(watch.youtube)
+
+  // Vorige/volgende en gerelateerd binnen dezelfde modelnaam
+  const pos = siblings.findIndex(s => s.id === wid)
+  const prev = pos > 0 ? siblings[pos - 1] : null
+  const next = pos >= 0 && pos < siblings.length - 1 ? siblings[pos + 1] : null
+  const ordered = pos >= 0 ? [...siblings.slice(pos + 1), ...siblings.slice(0, pos)] : siblings
+  const related = ordered.filter(s => s.id !== wid && s.image).slice(0, 8)
+
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: `${modelName ?? 'Royal Oak'} ${reference ?? ''}`.trim(),
+    sku: reference ?? undefined,
+    mpn: clean(watch.model_nummer) ?? undefined,
+    brand: { '@type': 'Brand', name: 'Audemars Piguet' },
+    category: type ?? undefined,
+    image: gallery.length ? gallery : undefined,
+    description: hasText(watch.description) ? decodeHtml(watch.description!.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 500) : undefined,
+    offers: positive(watch.prijs_euro) ? { '@type': 'Offer', price: positive(watch.prijs_euro), priceCurrency: 'EUR' } : undefined,
+  }
 
   return (
     <main className="min-h-screen bg-[#F8F6F2] text-[#1A1A1A] overflow-x-hidden">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }} />
       <Nav sticky />
 
-      <div className="px-6 md:px-10 py-4 flex items-center gap-2 text-[10px] tracking-[0.15em] uppercase text-[#BBB] border-b border-[#E8E2D9] bg-white">
+      <nav aria-label="Breadcrumb" className="px-6 md:px-10 py-4 flex items-center gap-2 text-[10px] tracking-[0.15em] uppercase text-[#AAA] border-b border-[#E8E2D9] bg-white">
         <Link href="/" className="hover:text-[#C9A84C] transition-colors">Home</Link>
-        <span>/</span>
+        <span aria-hidden>/</span>
         <Link href="/database" className="hover:text-[#C9A84C] transition-colors">Database</Link>
-        <span>/</span>
-        <span className="text-[#C9A84C]">{watch.modelnaam}</span>
-      </div>
+        <span aria-hidden>/</span>
+        <span className="text-[#C9A84C]" aria-current="page">{modelName}</span>
+      </nav>
 
-      <div className="px-6 md:px-10 py-16 max-w-6xl">
+      <div className="px-6 md:px-10 py-12 md:py-16 max-w-6xl">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-16 items-start">
-
-          {/* GALLERY */}
-          <div className="md:sticky md:top-28">
-            <GalleryClient images={allImages} modelName={watch.modelnaam || 'Royal Oak'} />
+          <div className="min-w-0 md:sticky md:top-28">
+            <Gallery images={gallery} modelName={modelName || 'Royal Oak'} />
+            {(movementImages.length > 0 || movementDownloads.length > 0) && (
+              <div className="mt-8">
+                {movementImages.length > 0 && (
+                  <>
+                    <SectionTitle>Movement{caliberName ? ` ${caliberName}` : ''}</SectionTitle>
+                    <MovementImages files={movementImages} caliber={caliberName || ''} />
+                  </>
+                )}
+                <FileList title="Movement downloads" files={movementDownloads} />
+              </div>
+            )}
           </div>
 
-          {/* DETAILS */}
           <div className="min-w-0">
             <div className="mb-8">
-              <span className="text-[10px] tracking-[0.2em] uppercase px-3 py-1.5 bg-[#C9A84C]/10 text-[#C9A84C] rounded-sm inline-block mb-4">{decodeHtml(watch.type)}</span>
-              <h1 className="font-serif text-3xl md:text-5xl font-light leading-tight mb-3 break-words">{decodeHtml(watch.modelnaam)}</h1>
-              <p className="font-mono text-sm md:text-base text-[#C9A84C] tracking-wide md:tracking-wider break-all">{fullReference}</p>
+              {type && <span className="text-[10px] tracking-[0.2em] uppercase px-3 py-1.5 bg-[#C9A84C]/10 text-[#C9A84C] rounded-sm inline-block mb-4">{type}</span>}
+              <h1 className="font-serif text-3xl md:text-5xl font-light leading-tight mb-3 break-words">{modelName}</h1>
+              {reference && <p className="font-mono text-sm md:text-base text-[#C9A84C] tracking-wide break-all">{reference}</p>}
             </div>
 
-            {watch.description && (
-              <div className="mb-8 p-6 bg-white rounded-xl border border-[#E8E2D9]">
-                <div className="flex items-center gap-3 mb-3">
-                  <span className="block w-4 h-px bg-[#C9A84C]" />
-                  <h2 className="text-[10px] tracking-[0.3em] uppercase text-[#C9A84C]">About</h2>
-                </div>
-                <p className="text-sm leading-relaxed text-[#555]">{decodeHtml(watch.description)}</p>
-              </div>
-            )}
-
-            {(watch.prijs_euro || watch.prijs_dollar) && (
+            {(priceEu || priceUs) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8 p-6 bg-white rounded-xl border border-[#E8E2D9]">
-                {watch.prijs_euro && (
+                {priceEu && (
                   <div>
                     <span className="text-[9px] tracking-[0.2em] uppercase text-[#AAA] block mb-1">Price EU</span>
-                    <span className="font-serif text-2xl text-[#1A1A1A]">€{parseInt(watch.prijs_euro).toLocaleString()}</span>
+                    <span className="font-serif text-2xl">{priceEu}</span>
                   </div>
                 )}
-                {watch.prijs_dollar && (
+                {priceUs && (
                   <div>
                     <span className="text-[9px] tracking-[0.2em] uppercase text-[#AAA] block mb-1">Price USA</span>
-                    <span className="font-serif text-2xl text-[#1A1A1A]">${parseInt(watch.prijs_dollar).toLocaleString()}</span>
+                    <span className="font-serif text-2xl">{priceUs}</span>
                   </div>
                 )}
               </div>
             )}
 
-            <div className="bg-white rounded-xl border border-[#E8E2D9] overflow-hidden">
-              <div className="px-6 py-4 border-b border-[#E8E2D9] flex items-center gap-3">
-                <span className="block w-4 h-px bg-[#C9A84C]" />
-                <h2 className="text-[10px] tracking-[0.3em] uppercase text-[#C9A84C]">Specifications</h2>
-              </div>
-              {specs.filter(s => s.value).map((spec, i) => (
-                <div key={spec.label} className={`flex px-6 py-4 ${i % 2 === 0 ? 'bg-white' : 'bg-[#FAFAF8]'} border-b border-[#F0EDE8] last:border-0`}>
-                  <span className="text-[10px] tracking-[0.15em] uppercase text-[#AAA] w-40 flex-shrink-0 pt-0.5">{spec.label}</span>
-                  <span className="text-sm text-[#1A1A1A] font-medium">{String(spec.value)}</span>
-                </div>
-              ))}
-            </div>
+            <ReferenceBreakdown parts={refParts} composed={composed} />
+
+            {hasText(watch.description) && <Description html={watch.description!} />}
+
+            <div className="mb-8"><SpecTable specs={specs} /></div>
+
+            <FileList title="Downloads" files={watchFiles} />
+            {ytId && <YouTubeEmbed id={ytId} title={`${modelName ?? ''} ${reference ?? ''}`.trim()} />}
 
             <div className="mt-8">
               <BackButton className="inline-flex items-center gap-3 text-[11px] tracking-[0.2em] uppercase text-[#888] hover:text-[#C9A84C] transition-colors cursor-pointer">
-                <span>←</span> Back to Archive
+                <span aria-hidden>←</span> Back to Archive
               </BackButton>
             </div>
+            {modelName && <WatchPager prev={prev} next={next} modelName={modelName} />}
           </div>
         </div>
       </div>
+
+      {modelName && <RelatedWatches watches={related} modelName={modelName} />}
 
       <footer className="px-6 md:px-10 py-8 bg-white border-t border-[#E8E2D9] flex justify-between items-center mt-16">
         <span className="font-serif text-sm tracking-[0.2em] text-[#1A1A1A]">ROYAL OAK CLUB</span>

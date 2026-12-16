@@ -1,122 +1,173 @@
 "use client"
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import AdminNav from '@/components/AdminNav'
+import { useWatchLookups } from '@/components/admin/watch-lookups'
 
 const PAGE_SIZE = 50
+const COLS = ['ID', 'Model', 'Reference', 'Type', 'Caliber', 'Year', 'Status', 'Photo', 'Text', '']
+const SELECT = 'id, modelnaam, model_id, type, type_uurwerk, jaar_geintroduceerd, productie_status, image, description'
+const SEARCH_FIELDS = ['modelnaam', 'model_id', 'model_nummer', 'materiaal', 'afwerking_code', 'model_polsband', 'materiaal_polsband_code', 'wijzerplaat', 'type_uurwerk']
+
+type Row = {
+  id: number; modelnaam: string | null; model_id: string | null; type: string | null; type_uurwerk: string | null
+  jaar_geintroduceerd: number | null; productie_status: string | null; image: string | null; description: string | null
+}
+
+const SEL = 'px-3 py-3 border border-[#D0C9BC] bg-white text-xs text-[#555] outline-none focus:border-[#C9A84C]'
 
 export default function AdminPage() {
-  const [watches, setWatches] = useState<any[]>([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [page, setPage] = useState(0)
-  const [user, setUser] = useState<any>(null)
+  const supabase = useMemo(() => createClient(), [])
   const router = useRouter()
-  const supabase = createClient()
+  const { lists } = useWatchLookups()
+  const [rows, setRows] = useState<Row[]>([])
+  const [total, setTotal] = useState(0)
+  const [counts, setCounts] = useState<{ all: number; noPhoto: number; noText: number } | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const [debounced, setDebounced] = useState('')
+  const [type, setType] = useState('')
+  const [status, setStatus] = useState('')
+  const [noPhoto, setNoPhoto] = useState(false)
+  const [noText, setNoText] = useState(false)
+  const [page, setPage] = useState(0)
+  const [email, setEmail] = useState<string | null>(null)
+  const [authed, setAuthed] = useState(false)
+  const reqId = useRef(0)
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
       if (!user) router.push('/login')
-      else setUser(user)
+      else { setEmail(user.email ?? null); setAuthed(true) }
     })
-  }, [])
+  }, [supabase, router])
+
+  useEffect(() => {
+    const t = setTimeout(() => { setDebounced(search.trim()); setPage(0) }, 300)
+    return () => clearTimeout(t)
+  }, [search])
+
+  const loadCounts = useCallback(async () => {
+    const head = () => supabase.from('watches').select('id', { count: 'exact', head: true })
+    const [a, p, t] = await Promise.all([
+      head(),
+      head().or('image.is.null,image.eq.'),
+      head().or('description.is.null,description.eq.'),
+    ])
+    setCounts({ all: a.count ?? 0, noPhoto: p.count ?? 0, noText: t.count ?? 0 })
+  }, [supabase])
+  useEffect(() => { if (authed) Promise.resolve().then(loadCounts) }, [authed, loadCounts])
 
   const fetchWatches = useCallback(async () => {
+    const id = ++reqId.current
     setLoading(true)
-    let query = supabase.from('watches').select('*', { count: 'exact' })
-    if (search) query = query.or(`modelnaam.ilike.%${search}%,model_id.ilike.%${search}%,type_uurwerk.ilike.%${search}%`)
-    const { data, count } = await query.order('id', { ascending: false }).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
-    setWatches(data || [])
+    setError('')
+    let q = supabase.from('watches').select(SELECT, { count: 'exact' })
+    // Komma's en haakjes hebben een betekenis in een or()-filter; die laten we uit de zoekterm.
+    const term = debounced.replace(/[,()*%]/g, ' ').trim()
+    if (term) q = q.or(SEARCH_FIELDS.map(f => `${f}.ilike.%${term}%`).join(','))
+    if (type) q = q.eq('type', type)
+    if (status) q = q.eq('productie_status', status)
+    if (noPhoto) q = q.or('image.is.null,image.eq.')
+    if (noText) q = q.or('description.is.null,description.eq.')
+    const { data, count, error } = await q.order('id', { ascending: false }).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+    if (id !== reqId.current) return
+    if (error) setError(error.message)
+    setRows((data || []) as Row[])
     setTotal(count || 0)
     setLoading(false)
-  }, [search, page])
+  }, [supabase, debounced, type, status, noPhoto, noText, page])
+  useEffect(() => { if (authed) Promise.resolve().then(fetchWatches) }, [authed, fetchWatches])
 
-  useEffect(() => { setPage(0) }, [search])
-  useEffect(() => { if (user) fetchWatches() }, [fetchWatches, user])
-
-  async function handleSignOut() {
-    await supabase.auth.signOut()
-    router.push('/login')
-  }
+  const filtered = !!(debounced || type || status || noPhoto || noText)
+  const reset = () => { setSearch(''); setType(''); setStatus(''); setNoPhoto(false); setNoText(false); setPage(0) }
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
     <main className="min-h-screen bg-[#F8F6F2]">
-      <nav className="sticky top-0 z-50 px-10 py-5 flex justify-between items-center bg-white/95 backdrop-blur border-b border-[#E8E2D9]">
-        <div className="flex items-center gap-6">
-          <Link href="/" className="font-serif text-xl tracking-[0.15em] text-[#1A1A1A]">ROYAL OAK CLUB</Link>
-          <span className="text-[10px] tracking-[0.2em] uppercase px-3 py-1 bg-[#C9A84C]/10 text-[#C9A84C] rounded-sm">Admin</span>
-        </div>
-        <div className="flex items-center gap-6">
-          <span className="text-[11px] text-[#AAA]">{user?.email}</span>
-          <button onClick={handleSignOut} className="text-[10px] tracking-[0.2em] uppercase text-[#888] hover:text-red-500 transition-colors">Sign out</button>
-        </div>
-      </nav>
+      <AdminNav email={email} />
 
-      <div className="px-10 py-12">
-        <div className="flex justify-between items-end mb-8 pb-8 border-b border-[#E8E2D9]">
+      <div className="px-6 md:px-10 py-10">
+        <div className="flex flex-wrap justify-between items-end gap-4 mb-6 pb-6 border-b border-[#E8E2D9]">
           <div>
             <p className="text-[10px] tracking-[0.3em] uppercase text-[#C9A84C] mb-2">Admin Dashboard</p>
-            <h1 className="font-serif text-4xl font-light">
-              Manage Watches <span className="font-mono text-2xl text-[#CCC] ml-3">{total}</span>
+            <h1 className="font-serif text-3xl md:text-4xl font-light">
+              Manage Watches <span className="font-mono text-2xl text-[#CCC] ml-3">{counts?.all ?? '…'}</span>
             </h1>
+            {counts && (
+              <p className="text-[11px] text-[#AAA] mt-2">
+                {counts.noPhoto} without photo · {counts.noText} without description
+              </p>
+            )}
           </div>
-          <div className="flex gap-3">
-            <Link href="/admin/submissions" className="px-6 py-3 border border-[#E8E2D9] text-[#888] text-[11px] tracking-[0.2em] uppercase hover:border-[#C9A84C] hover:text-[#C9A84C] transition-colors rounded-sm">✉ Submissions</Link>
-            <Link href="/admin/feedback" className="px-6 py-3 border border-[#E8E2D9] text-[#888] text-[11px] tracking-[0.2em] uppercase hover:border-[#C9A84C] hover:text-[#C9A84C] transition-colors rounded-sm">💬 Feedback</Link>
-            <Link href="/admin/duplicates" className="px-6 py-3 border border-[#E8E2D9] text-[#888] text-[11px] tracking-[0.2em] uppercase hover:border-[#C9A84C] hover:text-[#C9A84C] transition-colors rounded-sm">⊘ Find Duplicates</Link>
-            <Link href="/admin/watch/new" className="px-6 py-3 bg-[#C9A84C] text-white text-[11px] tracking-[0.2em] uppercase hover:bg-[#B8973B] transition-colors rounded-sm">+ Add Watch</Link>
-          </div>
-        </div>
-        {/* SEARCH */}
-        <div className="flex border border-[#D0C9BC] focus-within:border-[#C9A84C] transition-colors bg-white max-w-xl mb-6">
-          <span className="px-4 flex items-center text-[#CCC]">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-          </span>
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search model, reference, caliber..."
-            className="flex-1 bg-transparent py-3 text-sm placeholder-[#CCC] outline-none text-[#1A1A1A]"
-          />
-          {search && <button onClick={() => setSearch('')} className="px-4 text-[#CCC] hover:text-[#1A1A1A]">✕</button>}
+          <Link href="/admin/watch/new" className="px-6 py-3 bg-[#C9A84C] text-white text-[11px] tracking-[0.2em] uppercase hover:bg-[#B8973B] transition-colors rounded-sm">+ Add Watch</Link>
         </div>
 
+        {/* SEARCH + FILTERS */}
+        <div className="flex flex-wrap gap-3 items-stretch mb-4">
+          <div className="flex flex-1 min-w-[260px] max-w-xl border border-[#D0C9BC] focus-within:border-[#C9A84C] transition-colors bg-white">
+            <span className="px-4 flex items-center text-[#CCC]">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+            </span>
+            <input value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Search model, reference, material, strap, dial, caliber…"
+              className="flex-1 bg-transparent py-3 text-sm placeholder-[#CCC] outline-none text-[#1A1A1A]" />
+            {search && <button onClick={() => setSearch('')} className="px-4 text-[#CCC] hover:text-[#1A1A1A]" aria-label="Clear search">✕</button>}
+          </div>
+          <select value={type} onChange={e => { setType(e.target.value); setPage(0) }} className={SEL} aria-label="Type">
+            <option value="">All types</option>
+            {lists.type.map(o => <option key={o.code} value={o.code}>{o.label}</option>)}
+          </select>
+          <select value={status} onChange={e => { setStatus(e.target.value); setPage(0) }} className={SEL} aria-label="Status">
+            <option value="">All statuses</option>
+            {lists.productie_status.map(o => <option key={o.code} value={o.code}>{o.label}</option>)}
+          </select>
+          <label className="flex items-center gap-2 px-3 border border-[#D0C9BC] bg-white text-xs text-[#555] cursor-pointer">
+            <input type="checkbox" checked={noPhoto} onChange={e => { setNoPhoto(e.target.checked); setPage(0) }} /> Without photo
+          </label>
+          <label className="flex items-center gap-2 px-3 border border-[#D0C9BC] bg-white text-xs text-[#555] cursor-pointer">
+            <input type="checkbox" checked={noText} onChange={e => { setNoText(e.target.checked); setPage(0) }} /> Without description
+          </label>
+          {filtered && <button onClick={reset} className="text-[10px] tracking-[0.2em] uppercase text-[#C9A84C] px-2">Reset</button>}
+        </div>
+        <p className="text-[11px] text-[#AAA] mb-4">
+          {loading ? 'Loading…' : filtered ? `${total} of ${counts?.all ?? '…'} watches match` : `${total} watches`}
+        </p>
+        {error && <p className="text-sm text-red-500 mb-4">Could not load watches: {error}</p>}
+
         {/* TABLE */}
-        <div className="bg-white rounded-xl border border-[#E8E2D9] overflow-hidden">
-          <table className="w-full">
+        <div className="bg-white rounded-xl border border-[#E8E2D9] overflow-x-auto">
+          <table className="w-full min-w-[900px]">
             <thead>
               <tr className="border-b border-[#E8E2D9]">
-                {['ID', 'Model', 'Reference', 'Type', 'Year', 'Status', 'Image', ''].map(h => (
-                  <th key={h} className="px-6 py-4 text-left text-[9px] tracking-[0.2em] uppercase text-[#AAA]">{h}</th>
-                ))}
+                {COLS.map((h, i) => <th key={i} className="px-4 py-4 text-left text-[9px] tracking-[0.2em] uppercase text-[#AAA]">{h}</th>)}
               </tr>
             </thead>
             <tbody>
               {loading
                 ? Array.from({ length: 10 }).map((_, i) => (
                     <tr key={i} className="border-b border-[#F0EDE8]">
-                      {Array.from({ length: 8 }).map((_, j) => (
-                        <td key={j} className="px-6 py-4"><div className="h-3 bg-[#F0EDE8] rounded animate-pulse w-3/4" /></td>
-                      ))}
+                      {COLS.map((_, j) => <td key={j} className="px-4 py-4"><div className="h-3 bg-[#F0EDE8] rounded animate-pulse w-3/4" /></td>)}
                     </tr>
                   ))
-                : watches.map((w, i) => (
+                : rows.length === 0
+                  ? <tr><td colSpan={COLS.length} className="px-4 py-10 text-center text-sm text-[#AAA]">No watches found.</td></tr>
+                  : rows.map((w, i) => (
                     <tr key={w.id} className={`border-b border-[#F0EDE8] hover:bg-[#FAFAF8] transition-colors ${i % 2 === 0 ? 'bg-white' : 'bg-[#FDFCFB]'}`}>
-                      <td className="px-6 py-4 font-mono text-[11px] text-[#AAA]">{w.id}</td>
-                      <td className="px-6 py-4 font-serif text-sm text-[#1A1A1A]">{w.modelnaam || '—'}</td>
-                      <td className="px-6 py-4 font-mono text-[11px] text-[#C9A84C]">{w.model_id || '—'}</td>
-                      <td className="px-6 py-4 text-[11px] text-[#888]">{w.type?.replace('RoyalOak ', '') || '—'}</td>
-                      <td className="px-6 py-4 text-[11px] text-[#888]">{w.jaar_geintroduceerd || '—'}</td>
-                      <td className="px-6 py-4 text-[11px] text-[#888]">{w.productie_status || '—'}</td>
-                      <td className="px-6 py-4">
-                        {w.image
-                          ? <span className="text-[10px] text-green-500">✓</span>
-                          : <span className="text-[10px] text-[#DDD]">—</span>}
-                      </td>
-                      <td className="px-6 py-4">
+                      <td className="px-4 py-3 font-mono text-[11px] text-[#AAA]">{w.id}</td>
+                      <td className="px-4 py-3 font-serif text-sm text-[#1A1A1A]">{w.modelnaam || '—'}</td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-[#C9A84C] whitespace-nowrap">{w.model_id || '—'}</td>
+                      <td className="px-4 py-3 text-[11px] text-[#888]">{w.type?.replace('RoyalOak ', '') || '—'}</td>
+                      <td className="px-4 py-3 text-[11px] text-[#888]">{w.type_uurwerk || '—'}</td>
+                      <td className="px-4 py-3 text-[11px] text-[#888]">{w.jaar_geintroduceerd || '—'}</td>
+                      <td className="px-4 py-3 text-[11px] text-[#888]">{w.productie_status || '—'}</td>
+                      <td className="px-4 py-3">{w.image ? <span className="text-[10px] text-green-500">✓</span> : <span className="text-[10px] text-red-300">none</span>}</td>
+                      <td className="px-4 py-3">{w.description ? <span className="text-[10px] text-green-500">✓</span> : <span className="text-[10px] text-[#DDD]">—</span>}</td>
+                      <td className="px-4 py-3">
                         <Link href={`/admin/watch/${w.id}/edit`} className="text-[10px] tracking-[0.15em] uppercase text-[#C9A84C] hover:text-[#B8973B] transition-colors">Edit →</Link>
                       </td>
                     </tr>
@@ -125,20 +176,13 @@ export default function AdminPage() {
           </table>
         </div>
 
-        {/* PAGINATION */}
         {total > PAGE_SIZE && (
           <div className="flex justify-center gap-3 mt-8">
             <button onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0}
-              className="text-[10px] tracking-[0.2em] uppercase px-6 py-3 border border-[#D0C9BC] text-[#888] hover:border-[#C9A84C] hover:text-[#C9A84C] disabled:opacity-30 transition-all bg-white rounded-sm">
-              ← Prev
-            </button>
-            <span className="text-[10px] px-6 py-3 text-[#AAA] font-mono bg-white border border-[#E8E2D9] rounded-sm">
-              {page + 1} / {Math.ceil(total / PAGE_SIZE)}
-            </span>
+              className="text-[10px] tracking-[0.2em] uppercase px-6 py-3 border border-[#D0C9BC] text-[#888] hover:border-[#C9A84C] hover:text-[#C9A84C] disabled:opacity-30 transition-all bg-white rounded-sm">← Prev</button>
+            <span className="text-[10px] px-6 py-3 text-[#AAA] font-mono bg-white border border-[#E8E2D9] rounded-sm">{page + 1} / {pages}</span>
             <button onClick={() => setPage(p => p + 1)} disabled={(page + 1) * PAGE_SIZE >= total}
-              className="text-[10px] tracking-[0.2em] uppercase px-6 py-3 border border-[#D0C9BC] text-[#888] hover:border-[#C9A84C] hover:text-[#C9A84C] disabled:opacity-30 transition-all bg-white rounded-sm">
-              Next →
-            </button>
+              className="text-[10px] tracking-[0.2em] uppercase px-6 py-3 border border-[#D0C9BC] text-[#888] hover:border-[#C9A84C] hover:text-[#C9A84C] disabled:opacity-30 transition-all bg-white rounded-sm">Next →</button>
           </div>
         )}
       </div>

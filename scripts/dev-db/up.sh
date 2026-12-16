@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SECRET="dev-secret-dev-secret-dev-secret-1234"
-docker rm -f rocdb rocrest >/dev/null 2>&1 || true
+docker rm -f rocdb rocrest rocproxy >/dev/null 2>&1 || true
 docker network create rocnet >/dev/null 2>&1 || true
 docker run -d --name rocdb --network rocnet -e POSTGRES_PASSWORD=x -p 55433:5432 postgres:16 >/dev/null
 until docker exec rocdb pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done; sleep 2
@@ -17,6 +17,7 @@ node scripts/dev-db/seed.mjs > scripts/dev-db/data/seed.sql
 P < scripts/dev-db/data/seed.sql
 P < supabase/001_schema.sql
 P < supabase/002_data.sql
+P < supabase/003_cleanup.sql
 P -c "grant select on all tables in schema public to anon, authenticated; grant all on all tables in schema public to authenticated; grant usage on all sequences in schema public to authenticated;"
 
 node -e '
@@ -26,8 +27,10 @@ const fs=require("fs");fs.writeFileSync("scripts/dev-db/data/anon.jwt",mk({role:
 fs.writeFileSync("scripts/dev-db/data/admin.jwt",mk({role:"authenticated",email:"test-admin@example.com",iss:"dev"}));
 ' "$SECRET"
 
-docker run -d --name rocrest --network rocnet -p 54321:3000 \
+docker run -d --name rocrest --network rocnet \
   -e PGRST_DB_URI="postgres://postgres:x@rocdb:5432/postgres" -e PGRST_DB_SCHEMAS=public \
   -e PGRST_DB_ANON_ROLE=anon -e PGRST_JWT_SECRET="$SECRET" postgrest/postgrest:latest >/dev/null
-sleep 2
-curl -s "http://localhost:54321/watches?select=id&limit=1" -H "apikey: $(cat scripts/dev-db/data/anon.jwt)" && echo " <- PostgREST werkt"
+# supabase-js praat met /rest/v1/…; nginx zet dat om naar PostgREST
+docker run -d --name rocproxy --network rocnet -p 54321:80 -v "$PWD/scripts/dev-db/nginx.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine >/dev/null
+sleep 3
+curl -s "http://localhost:54321/rest/v1/watches?select=id&limit=1" -H "apikey: $(cat scripts/dev-db/data/anon.jwt)" && echo " <- PostgREST werkt"
