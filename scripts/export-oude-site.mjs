@@ -90,7 +90,8 @@ L(`SELECT JSON_OBJECT('a', modelnaam_val) FROM prod_2_modelnaam ORDER BY modelna
 
 // ---- schrijven ------------------------------------------------------------
 let sql = `-- 002_data.sql — gegenereerd door scripts/export-oude-site.mjs uit de oude site (royaloak.sql).
--- Veilig opnieuw te draaien: UPDATEs zijn idempotent, lookups/calibers/bestanden worden eerst leeggemaakt.
+-- 01_basis.sql is EENMALIG (leegt en vult lijsten, uurwerken en bestandsverwijzingen) en weigert een tweede run;
+-- de 02_horloges_*.sql-bestanden zijn idempotent.
 -- Raakt GEEN bestaande teksten, foto's, prijzen of beschrijvingen die in de nieuwe site zijn aangepast;
 -- alleen velden die er nog niet waren (afwerking, polsband, wijzerplaat, stones, ...) worden gevuld.
 begin;
@@ -159,7 +160,8 @@ mkdirSync(OUT_DIR, { recursive: true })
 const all = sql.split('\n')
 const head = all.filter(l => l.startsWith('--'))
 const updates = all.filter(l => l.startsWith('update public.watches set') && l.includes('model_nummer='))
-const basis = all.filter(l => l && !l.startsWith('--') && l !== 'begin;' && l !== 'commit;' && !updates.includes(l))
+const guard = "do $$ begin if exists (select 1 from public.lookups) or exists (select 1 from public.calibers) then raise exception 'Basisdata is al geladen; opnieuw draaien zou in de admin aangepaste lijsten, uurwerken en bijlagen wissen.'; end if; end $$;"
+const basis = [guard, ...all.filter(l => l && !l.startsWith('--') && l !== 'begin;' && l !== 'commit;' && !updates.includes(l))]
 writeFileSync(join(OUT_DIR, '01_basis.sql'), [...head, 'begin;', ...basis, 'commit;', ''].join('\n'))
 let part = 1, buf = [], size = 0
 const flush = () => { if (!buf.length) return; writeFileSync(join(OUT_DIR, `02_horloges_${String(part++).padStart(2, '0')}.sql`), ['begin;', ...buf, 'commit;', ''].join('\n')); buf = []; size = 0 }

@@ -7,7 +7,7 @@ const imgs = [...d('wi0'), ...d('wi1000')]
 let s = `
 create role anon nologin; create role authenticated nologin;
 create schema if not exists storage;
-create table storage.buckets(id text primary key, name text, public boolean);
+create table storage.buckets(id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
 create table storage.objects(bucket_id text, name text);
 alter table storage.objects enable row level security;
 create schema if not exists auth;

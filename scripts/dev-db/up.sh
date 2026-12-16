@@ -6,6 +6,7 @@
 #   NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=$(cat scripts/dev-db/data/anon.jwt) npm run dev
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# alleen voor deze lokale wegwerp-omgeving (niet bereikbaar buiten deze machine); nooit hergebruiken
 SECRET="dev-secret-dev-secret-dev-secret-1234"
 docker rm -f rocdb rocrest rocproxy >/dev/null 2>&1 || true
 docker network create rocnet >/dev/null 2>&1 || true

@@ -1,6 +1,6 @@
 -- 001_schema.sql — uitbreiding voor volledige pariteit met de oude Royal Oak-site.
 -- Alleen toevoegen; er wordt niets verwijderd of hernoemd. Veilig opnieuw te draaien.
--- Draaien in de Supabase SQL-editor, daarna 002_data.sql.
+-- Draaien in de Supabase SQL-editor, daarna supabase/002_data/*.sql en 003_cleanup.sql (zie docs/PARITEIT-OUDE-SITE.md).
 
 -- ---- extra velden op watches ------------------------------------------------
 alter table public.watches
@@ -67,6 +67,16 @@ create table if not exists public.news (
   published_at timestamptz not null default now()
 );
 
+-- ---- adminrechten: één functie, hoofdletterongevoelig, onafhankelijk van de rechten op public.admins ----
+-- Let op (Supabase-dashboard, Authentication): zet e-mailbevestiging AAN en schakel open registratie uit als
+-- niemand zich zelf hoeft aan te melden; de adminrechten leunen op het e-mailadres in het JWT.
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins a where lower(a.email) = lower(coalesce(auth.jwt() ->> 'email', '')))
+$$;
+revoke all on function public.is_admin() from public;
+grant execute on function public.is_admin() to anon, authenticated;
+
 -- ---- rechten (RLS) -------------------------------------------------------------
 -- Lezen: iedereen (publieke site). Schrijven: alleen e-mailadressen in public.admins.
 do $$
@@ -78,21 +88,24 @@ begin
     execute format('create policy "lezen" on public.%I for select using (true)', t);
     execute format('drop policy if exists "admins schrijven" on public.%I', t);
     execute format($p$create policy "admins schrijven" on public.%I for all
-      using (exists (select 1 from public.admins a where a.email = (auth.jwt() ->> 'email')))
-      with check (exists (select 1 from public.admins a where a.email = (auth.jwt() ->> 'email')))$p$, t);
+      using (public.is_admin())
+      with check (public.is_admin())$p$, t);
   end loop;
 end $$;
 -- Niet-gepubliceerd nieuws alleen voor admins
 drop policy if exists "lezen" on public.news;
 create policy "lezen" on public.news for select
-  using (published or exists (select 1 from public.admins a where a.email = (auth.jwt() ->> 'email')));
+  using (published or public.is_admin());
 
 -- ---- opslag voor bijlagen en nieuwsfoto's ---------------------------------------
-insert into storage.buckets (id, name, public) values ('watch-files', 'watch-files', true)
-on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values ('watch-files', 'watch-files', true, 31457280,
+  array['image/jpeg','image/png','image/webp','image/gif','application/pdf','application/zip','application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/plain'])
+on conflict (id) do update set file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 drop policy if exists "watch-files lezen" on storage.objects;
 create policy "watch-files lezen" on storage.objects for select using (bucket_id = 'watch-files');
 drop policy if exists "watch-files admins schrijven" on storage.objects;
 create policy "watch-files admins schrijven" on storage.objects for all
-  using (bucket_id = 'watch-files' and exists (select 1 from public.admins a where a.email = (auth.jwt() ->> 'email')))
-  with check (bucket_id = 'watch-files' and exists (select 1 from public.admins a where a.email = (auth.jwt() ->> 'email')));
+  using (bucket_id = 'watch-files' and public.is_admin())
+  with check (bucket_id = 'watch-files' and public.is_admin());

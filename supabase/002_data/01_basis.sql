@@ -1,9 +1,11 @@
 -- 002_data.sql — gegenereerd door scripts/export-oude-site.mjs uit de oude site (royaloak.sql).
--- Veilig opnieuw te draaien: UPDATEs zijn idempotent, lookups/calibers/bestanden worden eerst leeggemaakt.
+-- 01_basis.sql is EENMALIG (leegt en vult lijsten, uurwerken en bestandsverwijzingen) en weigert een tweede run;
+-- de 02_horloges_*.sql-bestanden zijn idempotent.
 -- Raakt GEEN bestaande teksten, foto's, prijzen of beschrijvingen die in de nieuwe site zijn aangepast;
 -- alleen velden die er nog niet waren (afwerking, polsband, wijzerplaat, stones, ...) worden gevuld.
 -- movement afleiden uit uurwerktype
 begin;
+do $$ begin if exists (select 1 from public.lookups) or exists (select 1 from public.calibers) then raise exception 'Basisdata is al geladen; opnieuw draaien zou in de admin aangepaste lijsten, uurwerken en bijlagen wissen.'; end if; end $$;
 delete from public.calibers;
 insert into public.calibers(name, movement, complications) values ('2120', 'Self winding', ARRAY['Hours & Minutes']::text[]);
 insert into public.calibers(name, movement, complications) values ('2120/2801', 'Self winding', ARRAY['Date','Day-Date','Leap Year Indicator','Moon Phase','Perpetual Calendar','Week Indicator']::text[]);

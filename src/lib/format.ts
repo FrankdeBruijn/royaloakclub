@@ -1,4 +1,5 @@
 // Gedeelde hulpfuncties voor weergave en bestandslocaties.
+import sanitize from 'sanitize-html'
 const BASE = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://tiinckbwtmwrmmpuhfsy.supabase.co'
 
 export const IMAGES_URL = `${BASE}/storage/v1/object/public/watch-images`
@@ -10,17 +11,26 @@ export const fileUrl = (path: string) => `${FILES_URL}/${enc(path)}`
 
 export const decodeHtml = (str: string | null | undefined): string => {
   if (!str) return ''
-  return str.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#40;/g, '(').replace(/&#41;/g, ')').replace(/&nbsp;/g, ' ')
+  return str.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\\(['"\\])/g, '$1').replace(/&#40;/g, '(').replace(/&#41;/g, ')').replace(/&nbsp;/g, ' ')
 }
 
-// Tekst uit het oude CMS bevat HTML. Voor weergave met dangerouslySetInnerHTML eerst opschonen.
+// Tekst uit het oude CMS en de RichText-editor bevat HTML. Altijd via een echte allowlist-sanitizer
+// (sanitize-html) voor weergave met dangerouslySetInnerHTML — geen regex: die is te omzeilen.
+const ALLOWED_TAGS = ['p', 'br', 'hr', 'strong', 'b', 'em', 'i', 'u', 'sup', 'sub', 'span', 'div', 'h1', 'h2', 'h3', 'h4',
+  'ul', 'ol', 'li', 'a', 'blockquote', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td']
 export function sanitizeHtml(html: string | null | undefined): string {
   if (!html) return ''
-  return html
-    .replace(/<\s*(script|style|iframe|object|embed|link|meta)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-    .replace(/<\s*(script|style|iframe|object|embed|link|meta)[^>]*\/?>/gi, '')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*("|')\s*javascript:[^"']*\2/gi, '$1="#"')
+  return sanitize(html, {
+    allowedTags: ALLOWED_TAGS,
+    allowedAttributes: { a: ['href', 'name', 'target', 'rel'], img: ['src', 'alt', 'title', 'width', 'height'] },
+    allowedSchemes: ['http', 'https', 'mailto', 'tel'],
+    allowedSchemesByTag: { img: ['http', 'https'] },
+    allowProtocolRelative: false,
+    disallowedTagsMode: 'discard',
+    transformTags: {
+      a: (tagName, attribs) => ({ tagName, attribs: { ...attribs, ...(attribs.target ? { rel: 'noopener noreferrer' } : {}) } }),
+    },
+  })
 }
 export const hasText = (html: string | null | undefined) => !!html && html.replace(/<[^>]*>|&nbsp;|\s/g, '').length > 0
 

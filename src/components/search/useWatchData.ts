@@ -11,6 +11,9 @@ const COLUMNS = [
   'afwerking', 'afwerking_code', 'model_polsband', 'materiaal_polsband', 'materiaal_polsband_code',
   'wijzerplaat', 'complications', 'stones',
 ].join(',')
+// Zonder de nieuwe kolommen (supabase/001_schema.sql nog niet toegepast) blijft de zoekpagina werken, met minder filters.
+const BASE_COLUMNS = ['id', 'model_id', 'image', 'type', 'geslacht', 'modelnaam', 'materiaal', 'movement', 'productie_status',
+  'type_uurwerk', 'prijs_euro', 'jaar_geintroduceerd', 'diameter_kast', 'limited_edition', 'complications'].join(',')
 const BLOCK = 1000
 
 // Supabase geeft standaard maximaal 1000 rijen terug; haal dus in blokken op.
@@ -35,8 +38,9 @@ export function useWatchData() {
     let cancelled = false
     ;(async () => {
       try {
+        const load = (cols: string) => fetchAll<SearchRow>((a, b) => supabase.from('watches').select(cols).order('id').range(a, b) as unknown as PromiseLike<{ data: SearchRow[] | null; error: { message: string } | null }>)
         const [rows, imgs] = await Promise.all([
-          fetchAll<SearchRow>((a, b) => supabase.from('watches').select(COLUMNS).order('id').range(a, b) as unknown as PromiseLike<{ data: SearchRow[] | null; error: { message: string } | null }>),
+          load(COLUMNS).catch(() => load(BASE_COLUMNS)),
           fetchAll<{ watch_id: number; filename: string }>((a, b) => supabase.from('watch_images').select('watch_id, filename').order('watch_id').order('sort_order').range(a, b)),
         ])
         const first = new Map<number, string>()

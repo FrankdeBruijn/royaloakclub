@@ -8,6 +8,10 @@ update public.watches w set complications = (
   select array_agg(distinct case c when '30 minutes chronograph' then '30-Minute Chronograph' when 'Hours minutes' then 'Hours & Minutes' else c end)
   from unnest(w.complications) c)
 where complications && array['30 minutes chronograph','Hours minutes'];
+update public.calibers w set complications = (
+  select array_agg(distinct case c when '30 minutes chronograph' then '30-Minute Chronograph' when 'Hours minutes' then 'Hours & Minutes' else c end)
+  from unnest(w.complications) c)
+where complications && array['30 minutes chronograph','Hours minutes'];
 -- Losse afwijkende labels uit handmatig toegevoegde horloges
 update public.watches set type = 'RoyalOak' where type = 'Royal Oak';
 update public.watches set productie_status = 'Limited' where productie_status = 'Limited Edition';
