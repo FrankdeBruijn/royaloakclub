@@ -12,13 +12,13 @@ const safeName = (n: string) => n.replace(/[^A-Za-z0-9._-]+/g, '_')
 // Uploadt één bijlage naar bucket watch-files en maakt de rij in watch_files. Geeft een foutmelding of null.
 export async function uploadWatchFile(watchId: number, file: File, title: string): Promise<string | null> {
   const supabase = createClient()
-  const path = `w${watchId}_${safeName(file.name)}`
+  const path = `w${watchId}_${Date.now()}_${safeName(file.name)}`
   const up = await supabase.storage.from('watch-files').upload(path, file, { upsert: false, contentType: file.type || undefined })
   if (up.error) return `${file.name}: ${up.error.message}`
-  const ins = await supabase.from('watch_files').insert({ watch_id: watchId, filename: path, title: title || file.name })
-  if (ins.error) {
+  const ins = await supabase.from('watch_files').insert({ watch_id: watchId, filename: path, title: title || file.name }).select('id')
+  if (ins.error || !ins.data?.length) {
     await supabase.storage.from('watch-files').remove([path])
-    return `${file.name}: ${ins.error.message}`
+    return `${file.name}: ${ins.error ? ins.error.message : 'Not saved — are you logged in as an admin?'}`
   }
   return null
 }
@@ -70,8 +70,9 @@ export default function WatchFiles({ watchId, pending, onPendingChange }: {
 
   async function saveTitle(f: WatchFile, title: string) {
     if (title === (f.title ?? '')) return
-    const { error } = await supabase.from('watch_files').update({ title }).eq('id', f.id)
+    const { data, error } = await supabase.from('watch_files').update({ title }).eq('id', f.id).select('id')
     if (error) setError(error.message)
+    else if (!data?.length) setError('Not saved — are you logged in as an admin?')
     else setFiles(prev => prev.map(x => x.id === f.id ? { ...x, title } : x))
   }
 
@@ -79,8 +80,9 @@ export default function WatchFiles({ watchId, pending, onPendingChange }: {
     setError('')
     const rm = await supabase.storage.from('watch-files').remove([f.filename])
     if (rm.error) { setError(rm.error.message); return }
-    const del = await supabase.from('watch_files').delete().eq('id', f.id)
+    const del = await supabase.from('watch_files').delete().eq('id', f.id).select('id')
     if (del.error) setError(del.error.message)
+    else if (!del.data?.length) setError('Not deleted — are you logged in as an admin?')
     else setFiles(prev => prev.filter(x => x.id !== f.id))
   }
 

@@ -8,6 +8,10 @@ import { LOOKUP_KINDS, type LookupKind } from '@/components/admin/lists/lookup-c
 import { countValues, fetchWatchColumn, renameInWatches } from '@/components/admin/lists/usage'
 
 type Row = { id: number; kind: string; code: string; label: string; sort: number | null }
+// Deze codes staan als segment in watches.model_id; hernoemen is niet veilig.
+const CODE_LOCKED = ['materiaal', 'afwerking', 'materiaal_polsband', 'model_polsband']
+const NOT_SAVED = 'Not saved — are you logged in as an admin?'
+
 type Pending = { row: Row; code: string; label: string; watchCount: number; caliberCount: number }
 
 export default function LookupsPage() {
@@ -55,6 +59,7 @@ export default function LookupsPage() {
     return f ? rows.filter(r => r.code.toLowerCase().includes(f) || r.label.toLowerCase().includes(f)) : rows
   }, [rows, filter])
 
+  const codeLocked = CODE_LOCKED.includes(kindKey)
   const inUse = (r: Row) => (usage.get(r.code) ?? 0) + (caliberUse.get(r.code) ?? 0)
 
   async function add() {
@@ -63,16 +68,17 @@ export default function LookupsPage() {
     if (rows.some(r => r.code === code)) { setError(`"${code}" already exists in this list.`); return }
     setBusy(true); setError(null)
     const sort = rows.reduce((m, r) => Math.max(m, r.sort ?? 0), 0) + 1
-    const { error: e } = await supabase.from('lookups').insert({ kind: kindKey, code, label, sort })
+    const { data, error: e } = await supabase.from('lookups').insert({ kind: kindKey, code, label, sort }).select('id')
     setBusy(false)
     if (e) { setError(e.message); return }
+    if (!data?.length) { setError(NOT_SAVED); return }
     setNCode(''); setNLabel(''); setOk('Item added.'); load()
   }
 
   function startEdit(r: Row) { setEditId(r.id); setECode(r.code); setELabel(r.label); setError(null) }
 
   function askSave(r: Row) {
-    const code = eCode.trim(); const label = cfg.single ? code : eLabel.trim()
+    const code = codeLocked ? r.code : eCode.trim(); const label = cfg.single ? code : eLabel.trim()
     if (!code || !label) { setError('Please fill in all fields.'); return }
     if (code === r.code && label === r.label) { setEditId(null); return }
     if (code !== r.code && rows.some(x => x.code === code)) { setError(`"${code}" already exists in this list.`); return }
@@ -103,8 +109,9 @@ export default function LookupsPage() {
   async function save(r: Row, code: string, label: string, migrate: boolean) {
     setBusy(true); setError(null)
     try {
-      const { error: e } = await supabase.from('lookups').update({ code, label }).eq('id', r.id)
+      const { data: saved, error: e } = await supabase.from('lookups').update({ code, label }).eq('id', r.id).select('id')
       if (e) throw new Error(e.message)
+      if (!saved?.length) throw new Error(NOT_SAVED)
       let moved = 0
       if (migrate) {
         if (code !== r.code) {
@@ -112,7 +119,9 @@ export default function LookupsPage() {
           if (cfg.caliberCol) await renameCalibers(r.code, code)
         }
         if (cfg.labelCol && label !== r.label) {
-          const { data, error: e3 } = await supabase.from('watches').update({ [cfg.labelCol]: label }).eq(cfg.col, code).select('id')
+          // zelfde formaat als WatchForm: afwerking = "Label (CODE)", strap material = alleen label
+          const watchLabel = cfg.kind === 'afwerking' ? `${label} (${code})` : label
+          const { data, error: e3 } = await supabase.from('watches').update({ [cfg.labelCol]: watchLabel }).eq(cfg.col, code).select('id')
           if (e3) throw new Error(e3.message)
           moved = Math.max(moved, data?.length ?? 0)
         }
@@ -127,10 +136,17 @@ export default function LookupsPage() {
     setBusy(true); setError(null)
     try {
       // Vlak voor het verwijderen opnieuw controleren (gebruik kan intussen veranderd zijn)
-      const fresh = countValues(await fetchWatchColumn(supabase, cfg.col)).get(r.code) ?? 0
-      if (fresh > 0) { setError(`Cannot delete: still used by ${fresh} watches.`); setDelRow(null); setBusy(false); load(); return }
-      const { error: e } = await supabase.from('lookups').delete().eq('id', r.id)
+      let fresh = countValues(await fetchWatchColumn(supabase, cfg.col)).get(r.code) ?? 0
+      if (cfg.caliberCol) {
+        const col = cfg.caliberCol
+        const { data: c, error: ec } = await supabase.from('calibers').select(`id, ${col}`)
+        if (ec) throw new Error(ec.message)
+        fresh += countValues(((c ?? []) as unknown as Record<string, unknown>[]).map(x => ({ v: x[col] }))).get(r.code) ?? 0
+      }
+      if (fresh > 0) { setError(`Cannot delete: still used by ${fresh} watches/calibers.`); setDelRow(null); setBusy(false); load(); return }
+      const { data: del, error: e } = await supabase.from('lookups').delete().eq('id', r.id).select('id')
       if (e) throw new Error(e.message)
+      if (!del?.length) throw new Error('Not deleted — are you logged in as an admin?')
       setOk('Item deleted.'); setDelRow(null); await load()
     } catch (e) { setError(e instanceof Error ? e.message : 'Delete failed') }
     setBusy(false)
@@ -139,9 +155,10 @@ export default function LookupsPage() {
   async function writeOrder(next: Row[]) {
     setBusy(true); setError(null)
     const changed = next.map((r, i) => ({ r, i })).filter(({ r, i }) => r.sort !== i)
-    const results = await Promise.all(changed.map(({ r, i }) => supabase.from('lookups').update({ sort: i }).eq('id', r.id)))
+    const results = await Promise.all(changed.map(({ r, i }) => supabase.from('lookups').update({ sort: i }).eq('id', r.id).select('id')))
     const err = results.find(x => x.error)?.error
     if (err) setError(err.message)
+    else if (results.some(x => !x.data?.length)) setError(NOT_SAVED)
     setBusy(false); load()
   }
 
@@ -174,6 +191,7 @@ export default function LookupsPage() {
 
         <div className="bg-white border border-[#E8E2D9] rounded-xl p-4 mb-6">
           <p className="text-[10px] tracking-[0.2em] uppercase text-[#AAA] mb-3">Add to “{cfg.title}”</p>
+          {codeLocked && <p className="text-[11px] text-[#AAA] mb-3">Note: the code of an existing item cannot be changed later, because it is part of the watch references. Only the label can be edited.</p>}
           <form onSubmit={e => { e.preventDefault(); add() }} className="flex flex-wrap gap-2">
             <input value={nCode} onChange={e => setNCode(e.target.value)} placeholder={cfg.single ? 'Value' : 'Code (e.g. ST)'} className={`${inputCls} flex-1 basis-40`} />
             {!cfg.single && <input value={nLabel} onChange={e => setNLabel(e.target.value)} placeholder="Label" className={`${inputCls} flex-[2] basis-48`} />}
@@ -199,8 +217,10 @@ export default function LookupsPage() {
                 <li key={r.id} className="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                   {editing ? (
                     <form onSubmit={e => { e.preventDefault(); askSave(r) }} className="flex flex-wrap gap-2 flex-1 items-center">
-                      <input autoFocus value={eCode} onChange={e => setECode(e.target.value)} className={`${inputCls} flex-1 basis-36`} />
-                      {!cfg.single && <input value={eLabel} onChange={e => setELabel(e.target.value)} className={`${inputCls} flex-[2] basis-44`} />}
+                      <input autoFocus={!codeLocked} value={eCode} onChange={e => setECode(e.target.value)} readOnly={codeLocked} disabled={codeLocked}
+                        title={codeLocked ? 'Code cannot be changed: it is part of the watch references' : undefined}
+                        className={`${inputCls} flex-1 basis-36 ${codeLocked ? 'bg-[#F8F6F2] text-[#888]' : ''}`} />
+                      {!cfg.single && <input autoFocus={codeLocked} value={eLabel} onChange={e => setELabel(e.target.value)} className={`${inputCls} flex-[2] basis-44`} />}
                       <button type="submit" disabled={busy} className={btnGold}>Save</button>
                       <button type="button" onClick={() => setEditId(null)} className={btnGhost}>Cancel</button>
                     </form>

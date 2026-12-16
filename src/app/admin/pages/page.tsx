@@ -55,7 +55,7 @@ export default function AdminPagesPage() {
       .eq('slug', selected).select('slug')
     setSaving(false)
     if (error) { setError(error.message); return }
-    if (!data?.length) { setError('Not saved: no permission or the page no longer exists.'); return }
+    if (!data?.length) { setError('Not saved — are you logged in as an admin? (or the page no longer exists)'); return }
     setNotice('Saved.')
     load()
   }
@@ -65,6 +65,7 @@ export default function AdminPagesPage() {
     const d = DEFAULT_PAGES[slug]
     const { data, error } = await supabase.from('pages').insert({ slug, title: d.title, body: d.body }).select('*')
     if (error) { setError(error.message); return }
+    if (!data?.length) { setError('Not saved — are you logged in as an admin?'); return }
     await load()
     if (data?.[0]) select(data[0] as Page)
   }

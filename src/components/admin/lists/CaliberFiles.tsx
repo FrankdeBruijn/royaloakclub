@@ -25,10 +25,10 @@ export default function CaliberFiles({ supabase, caliber, kind, files, onChanged
       const path = `caliber_${Date.now()}_${safe}`
       const { error } = await supabase.storage.from('watch-files').upload(path, f, { contentType: f.type || undefined })
       if (error) { onError(`Upload of ${f.name} failed: ${error.message}`); continue }
-      const { error: e2 } = await supabase.from('caliber_files').insert({ caliber, kind, filename: path, title: f.name })
-      if (e2) {
+      const { data: ins, error: e2 } = await supabase.from('caliber_files').insert({ caliber, kind, filename: path, title: f.name }).select('id')
+      if (e2 || !ins?.length) {
         await supabase.storage.from('watch-files').remove([path])
-        onError(`Saving ${f.name} failed: ${e2.message}`)
+        onError(`Saving ${f.name} failed: ${e2 ? e2.message : 'Not saved — are you logged in as an admin?'}`)
       }
     }
     if (input.current) input.current.value = ''
@@ -37,16 +37,19 @@ export default function CaliberFiles({ supabase, caliber, kind, files, onChanged
 
   async function rename(f: CaliberFile) {
     setBusy(true)
-    const { error } = await supabase.from('caliber_files').update({ title: title.trim() || null }).eq('id', f.id)
+    const { data, error } = await supabase.from('caliber_files').update({ title: title.trim() || null }).eq('id', f.id).select('id')
     setBusy(false)
-    if (error) onError(error.message); else { setEditId(null); onChanged() }
+    if (error) onError(error.message)
+    else if (!data?.length) onError('Not saved — are you logged in as an admin?')
+    else { setEditId(null); onChanged() }
   }
 
   async function remove(f: CaliberFile) {
     if (!confirm(`Delete "${f.title || f.filename}"?`)) return
     setBusy(true)
-    const { error } = await supabase.from('caliber_files').delete().eq('id', f.id)
+    const { data, error } = await supabase.from('caliber_files').delete().eq('id', f.id).select('id')
     if (error) { onError(error.message); setBusy(false); return }
+    if (!data?.length) { onError('Not deleted — are you logged in as an admin?'); setBusy(false); return }
     // Bestand alleen uit opslag halen als geen andere rij ernaar verwijst
     const { count } = await supabase.from('caliber_files').select('id', { count: 'exact', head: true }).eq('filename', f.filename)
     if (!count) await supabase.storage.from('watch-files').remove([f.filename])

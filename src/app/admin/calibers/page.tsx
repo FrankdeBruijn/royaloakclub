@@ -70,17 +70,19 @@ export default function CalibersPage() {
     if (!n) { setError('Please enter a caliber name.'); return }
     if (calibers.some(c => c.name.toLowerCase() === n.toLowerCase())) { setError(`Caliber "${n}" already exists.`); return }
     setBusy(true); setError(null)
-    const { error: e } = await supabase.from('calibers').insert({ name: n, movement: null, complications: [] })
+    const { data, error: e } = await supabase.from('calibers').insert({ name: n, movement: null, complications: [] }).select('id')
     setBusy(false)
     if (e) { setError(e.message); return }
+    if (!data?.length) { setError('Not saved — are you logged in as an admin?'); return }
     setNewName(''); setOk('Caliber added.'); load()
   }
 
   async function saveDetails(c: Caliber) {
     setBusy(true); setError(null)
-    const { error: e } = await supabase.from('calibers').update({ movement: movement || null, complications: comps }).eq('id', c.id)
+    const { data, error: e } = await supabase.from('calibers').update({ movement: movement || null, complications: comps }).eq('id', c.id).select('id')
     setBusy(false)
     if (e) { setError(e.message); return }
+    if (!data?.length) { setError('Not saved — are you logged in as an admin?'); return }
     setOk('Saved.'); load()
   }
 
@@ -90,8 +92,10 @@ export default function CalibersPage() {
       .update({ movement: movement || null, complications: comps }).eq('type_uurwerk', c.name).select('id')
     if (e) { setError(e.message); setBusy(false); setConfirm(null); return }
     // ook het uurwerk zelf bijwerken, zodat uurwerk en horloges gelijk lopen
-    const { error: e2 } = await supabase.from('calibers').update({ movement: movement || null, complications: comps }).eq('id', c.id)
-    if (e2) setError(e2.message); else setOk(`Saved. ${data?.length ?? 0} watches updated.`)
+    const { data: d2, error: e2 } = await supabase.from('calibers').update({ movement: movement || null, complications: comps }).eq('id', c.id).select('id')
+    if (e2) setError(e2.message)
+    else if (!d2?.length) setError('Watches were updated, but the caliber itself was not saved — are you logged in as an admin?')
+    else setOk(`Saved. ${data?.length ?? 0} watches updated.`)
     setBusy(false); setConfirm(null); load()
   }
 
@@ -106,15 +110,34 @@ export default function CalibersPage() {
   async function doRename(c: Caliber) {
     const n = name.trim()
     setBusy(true); setError(null)
+    // Eerst horloges en bestanden, pas als dat lukt de uurwerk-rij; bij een fout alles terugzetten.
+    let watchesDone = false, filesDone = false
     try {
-      const { error: e } = await supabase.from('calibers').update({ name: n }).eq('id', c.id)
-      if (e) throw new Error(e.message)
-      const { data, error: e2 } = await supabase.from('watches').update({ type_uurwerk: n }).eq('type_uurwerk', c.name).select('id')
-      if (e2) throw new Error(`Caliber renamed, but watches could not be updated: ${e2.message}`)
-      const { error: e3 } = await supabase.from('caliber_files').update({ caliber: n }).eq('caliber', c.name)
-      if (e3) throw new Error(`Caliber renamed, but its files could not be updated: ${e3.message}`)
+      const { data, error: e1 } = await supabase.from('watches').update({ type_uurwerk: n }).eq('type_uurwerk', c.name).select('id')
+      if (e1) throw new Error(`Watches could not be updated: ${e1.message}`)
+      watchesDone = true
+      const { error: e2 } = await supabase.from('caliber_files').update({ caliber: n }).eq('caliber', c.name)
+      if (e2) throw new Error(`Files could not be updated: ${e2.message}`)
+      filesDone = true
+      const { data: d3, error: e3 } = await supabase.from('calibers').update({ name: n }).eq('id', c.id).select('id')
+      if (e3) throw new Error(e3.message)
+      if (!d3?.length) throw new Error('Not saved — are you logged in as an admin?')
       setOk(`Renamed. ${data?.length ?? 0} watches updated.`)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Rename failed') }
+    } catch (e) {
+      const problems: string[] = []
+      if (filesDone) {
+        const { error: r } = await supabase.from('caliber_files').update({ caliber: c.name }).eq('caliber', n)
+        if (r) problems.push(`files: ${r.message}`)
+      }
+      if (watchesDone) {
+        const { error: r } = await supabase.from('watches').update({ type_uurwerk: c.name }).eq('type_uurwerk', n)
+        if (r) problems.push(`watches: ${r.message}`)
+      }
+      const base = `Rename failed: ${e instanceof Error ? e.message : 'unknown error'}.`
+      setError(problems.length
+        ? `${base} Rolling back also failed (${problems.join('; ')}) — check "${c.name}" / "${n}" manually.`
+        : `${base} Earlier steps were rolled back; nothing was changed.`)
+    }
     setBusy(false); setConfirm(null); load()
   }
 
@@ -124,12 +147,20 @@ export default function CalibersPage() {
       const fresh = countValues(await fetchWatchColumn(supabase, 'type_uurwerk')).get(c.name) ?? 0
       if (fresh > 0) throw new Error(`Cannot delete: still used by ${fresh} watches.`)
       const own = files.filter(f => f.caliber === c.name)
-      const { error: e } = await supabase.from('caliber_files').delete().eq('caliber', c.name)
-      if (e) throw new Error(e.message)
-      if (own.length) await supabase.storage.from('watch-files').remove(own.map(f => f.filename))
-      const { error: e2 } = await supabase.from('calibers').delete().eq('id', c.id)
+      const { data, error: e2 } = await supabase.from('calibers').delete().eq('id', c.id).select('id')
       if (e2) throw new Error(e2.message)
-      setOk('Caliber deleted.'); setOpenId(null)
+      if (!data?.length) throw new Error('Not deleted — are you logged in as an admin?')
+      // Caliber is weg; nu bestanden opruimen (fouten melden, niet negeren)
+      const left: string[] = []
+      const { error: e3 } = await supabase.from('caliber_files').delete().eq('caliber', c.name)
+      if (e3) left.push(`file records: ${e3.message}`)
+      else if (own.length) {
+        const { error: e4 } = await supabase.storage.from('watch-files').remove(own.map(f => f.filename))
+        if (e4) left.push(`stored files: ${e4.message}`)
+      }
+      setOpenId(null)
+      if (left.length) setError(`Caliber deleted, but cleanup failed (${left.join('; ')}).`)
+      else setOk('Caliber deleted.')
     } catch (e) { setError(e instanceof Error ? e.message : 'Delete failed') }
     setBusy(false); setConfirm(null); load()
   }

@@ -161,6 +161,7 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
   const [message, setMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [dup, setDup] = useState<number | null>(null)
+  const [dupOk, setDupOk] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
@@ -187,6 +188,7 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
 
   // Bestaat deze referentie al? (alleen controleren als de referentie nieuw of gewijzigd is)
   useEffect(() => {
+    setDupOk(false)
     if (!modelId || (isEdit && !refDirty)) { setDup(null); return }
     let cancelled = false
     const t = setTimeout(async () => {
@@ -238,6 +240,17 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
     setSaving(true)
     try {
       const copy = mode === 'copy'
+      // Dubbele referentie: nooit stil dubbel opslaan; alleen na expliciete bevestiging (niet bij 'Save as new watch')
+      if (!copy && modelId && (!isEdit || refDirty)) {
+        let q = supabase.from('watches').select('id').eq('model_id', modelId).limit(1)
+        if (currentId != null) q = q.neq('id', currentId)
+        const { data: d, error: de } = await q
+        if (de) throw new Error(`Could not check for a duplicate reference: ${de.message}`)
+        if (d && d.length) {
+          setDup(d[0].id as number)
+          if (!dupOk) throw new Error(`A watch with this reference already exists (ID ${d[0].id}). Tick "Save anyway" to save a duplicate.`)
+        }
+      }
       if (copy) {
         if (!modelId) throw new Error('A complete reference is needed to save a copy.')
         const { data } = await supabase.from('watches').select('id').eq('model_id', modelId).limit(1)
@@ -323,20 +336,36 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
     if (!watch) return
     setDeleting(true); setMessage(null)
     try {
-      const imgs = await fetch(`/api/watch-images?watchId=${watch.id}`)
-      if (imgs.ok) {
-        const list = (await imgs.json()) as { id: number; filename: string }[]
-        for (const im of list) await fetch(`/api/watch-images?id=${im.id}&filename=${encodeURIComponent(im.filename)}`, { method: 'DELETE' })
-      }
-      const { data: files } = await supabase.from('watch_files').select('id, filename').eq('watch_id', watch.id)
-      if (files && files.length) {
-        await supabase.storage.from('watch-files').remove(files.map(x => x.filename))
-        const d = await supabase.from('watch_files').delete().eq('watch_id', watch.id)
-        if (d.error) throw new Error(d.error.message)
-      }
+      // Eerst de watch zelf; lukt dat niet (fout of 0 rijen) dan stoppen we en blijft alles staan.
       const { data, error } = await supabase.from('watches').delete().eq('id', watch.id).select('id')
       if (error) throw new Error(error.message)
       if (!data || !data.length) throw new Error('Nothing was deleted. Are you signed in as an admin?')
+
+      // De watch is weg; nu opruimen. Fouten worden gemeld, maar zijn niet meer terug te draaien.
+      const left: string[] = []
+      try {
+        const imgs = await fetch(`/api/watch-images?watchId=${watch.id}`)
+        if (imgs.ok) {
+          const list = (await imgs.json()) as { id: number; filename: string }[]
+          for (const im of list) {
+            const r = await fetch(`/api/watch-images?id=${im.id}&filename=${encodeURIComponent(im.filename)}`, { method: 'DELETE' })
+            if (!r.ok) left.push(`photo ${im.filename}`)
+          }
+        } else left.push('photo list could not be read')
+      } catch { left.push('photos') }
+      const { data: files, error: fe } = await supabase.from('watch_files').select('id, filename').eq('watch_id', watch.id)
+      if (fe) left.push(`download list: ${fe.message}`)
+      else if (files && files.length) {
+        const rm = await supabase.storage.from('watch-files').remove(files.map(x => x.filename))
+        if (rm.error) left.push(`download files in storage: ${rm.error.message}`)
+        const d = await supabase.from('watch_files').delete().eq('watch_id', watch.id)
+        if (d.error) left.push(`download records: ${d.error.message}`)
+      }
+      if (left.length) {
+        setMessage({ kind: 'err', text: `Watch ${watch.id} was deleted, but not everything was cleaned up: ${left.join('; ')}.` })
+        setDeleting(false); setConfirmDelete(false)
+        return
+      }
       router.push('/admin')
     } catch (err) {
       setMessage({ kind: 'err', text: err instanceof Error ? err.message : 'Delete failed.' })
@@ -427,6 +456,10 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
               {dup != null && (
                 <p className="mt-2 px-3 py-2 bg-amber-50 border border-amber-200 text-amber-800">
                   A watch with this reference already exists. <Link href={`/admin/watch/${dup}/edit`} className="underline" target="_blank">Open ID {dup} →</Link>
+                  <label className="flex items-center gap-2 mt-2 cursor-pointer">
+                    <input type="checkbox" checked={dupOk} onChange={e => setDupOk(e.target.checked)} />
+                    Save anyway (creates a duplicate reference; &quot;Save as new watch&quot; stays blocked)
+                  </label>
                 </p>
               )}
             </div>

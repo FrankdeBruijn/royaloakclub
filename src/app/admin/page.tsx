@@ -68,7 +68,8 @@ export default function AdminPage() {
     setError('')
     let q = supabase.from('watches').select(SELECT, { count: 'exact' })
     // Komma's en haakjes hebben een betekenis in een or()-filter; die laten we uit de zoekterm.
-    const term = debounced.replace(/[,()*%]/g, ' ').trim()
+    // Alleen letters, cijfers, spatie en - . _ / blijven over, zodat quotes/backslashes geen 400 geven.
+    const term = debounced.replace(/[^\p{L}\p{N} ._/-]/gu, ' ').replace(/\s+/g, ' ').trim()
     if (term) q = q.or(SEARCH_FIELDS.map(f => `${f}.ilike.%${term}%`).join(','))
     if (type) q = q.eq('type', type)
     if (status) q = q.eq('productie_status', status)

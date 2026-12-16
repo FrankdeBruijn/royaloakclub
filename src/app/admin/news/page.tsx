@@ -76,7 +76,7 @@ export default function AdminNewsPage() {
     const { data, error } = await q
     setSaving(false)
     if (error) { setError(error.message); return }
-    if (!data?.length) { setError('Not saved: no permission.'); return }
+    if (!data?.length) { setError('Not saved — are you logged in as an admin?'); return }
     setNotice('Saved.')
     setDraft(d => d && { ...d, id: (data[0] as NewsItem).id })
     load()
@@ -87,7 +87,7 @@ export default function AdminNewsPage() {
     setError('')
     const { data, error } = await supabase.from('news').delete().eq('id', n.id).select('id')
     if (error) { setError(error.message); return }
-    if (!data?.length) { setError('Not deleted: no permission.'); return }
+    if (!data?.length) { setError('Not deleted — are you logged in as an admin?'); return }
     if (draft?.id === n.id) setDraft(null)
     load()
   }
