@@ -71,3 +71,11 @@ git push origin main   # Vercel pakt dit automatisch op
 - 147 horloges zonder afbeelding verborgen, toggle knop toegevoegd
 - Favicon: Grande Complication (€896.990)
 - Paginatitel: "Royal Oak Club"
+
+## Pariteit met de oude site (december 2026)
+Branch `nieuwe-site-parity`; volledige handleiding in `docs/PARITEIT-OUDE-SITE.md` (SQL-volgorde, storage-upload,
+wat er bij is, controle). Kort: schema `supabase/001_schema.sql`, data `supabase/002_data/*.sql` (uit de oude site,
+gegenereerd met `scripts/export-oude-site.mjs`), `003_cleanup.sql`. Testen zonder productie: `scripts/dev-db/up.sh`
+(Docker; Postgres + PostgREST + nep-login) en `scripts/verify-parity.mjs` (oud vs nieuw per model).
+Adminrechten lopen via `public.is_admin()` (e-mail in `admins`). HTML altijd via `sanitizeHtml` (sanitize-html).
+`upload-pakket/` (bijlagen voor bucket `watch-files`) en `scripts/dev-db/data/` staan bewust niet in git.
