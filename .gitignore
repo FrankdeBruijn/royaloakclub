@@ -43,3 +43,7 @@ next-env.d.ts
 # Lokale backups op de NAS-kopie — horen niet in deze publieke repo
 /royaloakclub-backup/
 /royaloakclub-wayback/
+
+# lokale import- en testdata (groot, niet voor de publieke repo)
+/upload-pakket/
+/scripts/dev-db/data/

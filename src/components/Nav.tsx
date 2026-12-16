@@ -5,7 +5,9 @@ import Link from 'next/link'
 
 const links = [
   { href: '/database', label: 'Database' },
+  { href: '/news', label: 'News' },
   { href: '/history', label: 'History' },
+  { href: '/collectors', label: 'Collectors' },
   { href: '/contact', label: 'Contact' },
   { href: '/submit', label: 'Submit a Watch' },
   { href: '/login', label: 'Login' },
