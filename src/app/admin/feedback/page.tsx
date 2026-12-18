@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import Link from 'next/link'
+import AdminNav from '@/components/AdminNav'
 
 type Feedback = {
   id: number
@@ -16,7 +16,10 @@ export default function FeedbackAdminPage() {
   const [items, setItems] = useState<Feedback[]>([])
   const [loading, setLoading] = useState(true)
   const [processing, setProcessing] = useState<number | null>(null)
+  const [email, setEmail] = useState<string | null>(null)
   const supabase = createClient()
+
+  useEffect(() => { supabase.auth.getUser().then(({ data: { user } }) => setEmail(user?.email ?? null)) }, [])
 
   useEffect(() => {
     supabase
@@ -42,10 +45,7 @@ export default function FeedbackAdminPage() {
 
   return (
     <main className="min-h-screen bg-[#F8F6F2]">
-      <nav className="sticky top-0 z-50 px-10 py-5 flex justify-between items-center bg-white/95 backdrop-blur border-b border-[#E8E2D9]">
-        <Link href="/" className="font-serif text-xl tracking-[0.15em] text-[#1A1A1A]">ROYAL OAK CLUB</Link>
-        <Link href="/admin" className="text-[11px] tracking-[0.2em] uppercase text-[#888] hover:text-[#C9A84C] transition-colors">← Back to Admin</Link>
-      </nav>
+      <AdminNav email={email} />
 
       <div className="px-10 py-12 max-w-3xl">
         <p className="text-[10px] tracking-[0.3em] uppercase text-[#C9A84C] mb-2">Admin</p>
