@@ -10,6 +10,7 @@ import ImageUploader from '@/app/admin/watch/[id]/edit/ImageUploader'
 import RichText from './RichText'
 import WatchFiles, { uploadWatchFile, type PendingFile } from './WatchFiles'
 import { useWatchLookups, type Kind, type Opt } from './watch-lookups'
+import { NO_PHOTO_NOTICE } from './notices'
 
 // Eén formulier voor Add én Edit van een horloge, met alle velden van de oude admin.
 
@@ -158,7 +159,7 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
   const [f, setF] = useState<F>(() => init(watch))
   const [currentId, setCurrentId] = useState<number | null>(watch?.id ?? null)
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [message, setMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [message, setMessage] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [dup, setDup] = useState<number | null>(null)
   const [dupOk, setDupOk] = useState(false)
@@ -229,6 +230,21 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
       e.laatste_jaar_geproduceerd = 'Last year is before the year introduced.'
     if (youtubeId(f.youtube) === null) e.youtube = 'Not a valid YouTube link or ID.'
     return e
+  }
+
+  // Na "opslaan als nieuw" of een eerste opslag wordt doorgestuurd met ?nophoto=<id>: de melding blijft zichtbaar.
+  // De melding wordt alleen getoond als het horloge nu echt nog geen foto heeft (anders blijft hij na een reload staan).
+  useEffect(() => {
+    if (!currentId || !new URLSearchParams(window.location.search).has('nophoto')) return
+    hasPublicPhoto(currentId).then(ok => { if (!ok) setMessage({ kind: 'warn', text: NO_PHOTO_NOTICE }) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Heeft het horloge een hoofdfoto of een extra foto? Anders staat het niet in de publieke lijst.
+  async function hasPublicPhoto(id: number): Promise<boolean> {
+    const { data, error } = await supabase.from('watches').select('image, watch_images(id)').eq('id', id).maybeSingle()
+    if (error || !data) return true // bij twijfel geen valse waarschuwing
+    return !!data.image || (data.watch_images?.length ?? 0) > 0
   }
 
   // ---- opslaan ----------------------------------------------------------------
@@ -320,10 +336,16 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
         setMessage({ kind: 'err', text: `Watch saved (ID ${id}), but some uploads failed: ${failures.join(' · ')}. Fix and save again to retry.` })
         return
       }
-      if (mode === 'close') { router.push('/admin'); return }
-      if (copy || !isEdit) { router.replace(`/admin/watch/${id}/edit`); return }
+      // De publieke lijst verbergt horloges zonder foto (zelfde regel als de zoekmachine);
+      // daarom na het opslaan de echte stand in de database nakijken.
+      const visible = await hasPublicPhoto(id)
+      const warn = visible ? '' : '?nophoto=' + id
+      if (mode === 'close') { router.push('/admin' + warn); return }
+      if (copy || !isEdit) { router.replace(`/admin/watch/${id}/edit${warn}`); return }
       setBaseline(f)
-      setMessage({ kind: 'ok', text: 'Saved.' })
+      setMessage(visible
+        ? { kind: 'ok', text: 'Saved.' }
+        : { kind: 'warn', text: NO_PHOTO_NOTICE })
     } catch (err) {
       setMessage({ kind: 'err', text: err instanceof Error ? err.message : 'Saving failed.' })
     } finally {
@@ -513,7 +535,7 @@ export default function WatchForm({ watch }: { watch?: Watch }) {
             <button type="button" onClick={() => save('close')} disabled={saving || deleting} className={`${GHOST} py-3`}>Save &amp; close</button>
             {isEdit && <button type="button" onClick={() => save('copy')} disabled={saving || deleting} className={`${GHOST} py-3`}>Save as new watch</button>}
             <Link href="/admin" className={`${GHOST} py-3`}>Cancel</Link>
-            {message && <span role="status" className={`text-xs ${message.kind === 'ok' ? 'text-green-600' : 'text-red-500'}`}>{message.text}</span>}
+            {message && <span role="status" className={`text-xs ${message.kind === 'ok' ? 'text-green-600' : message.kind === 'warn' ? 'text-amber-700' : 'text-red-500'}`}>{message.text}</span>}
           </div>
 
           {isEdit && (

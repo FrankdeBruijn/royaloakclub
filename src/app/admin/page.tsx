@@ -34,6 +34,11 @@ export default function AdminPage() {
   const [status, setStatus] = useState('')
   const [noPhoto, setNoPhoto] = useState(false)
   const [noText, setNoText] = useState(false)
+  const [noCaliber, setNoCaliber] = useState(false)
+  const [noRef, setNoRef] = useState(false)
+  const [noYear, setNoYear] = useState(false)
+  const [sort, setSort] = useState<'new' | 'old' | 'name'>('new')
+  const [notice, setNotice] = useState<string | null>(null)
   const [page, setPage] = useState(0)
   const [email, setEmail] = useState<string | null>(null)
   const [authed, setAuthed] = useState(false)
@@ -45,6 +50,14 @@ export default function AdminPage() {
       else { setEmail(user.email ?? null); setAuthed(true) }
     })
   }, [supabase, router])
+
+  // Na opslaan zonder foto komt de beheerder hier terug met ?nophoto=<id>: één keer melden, daarna de URL opschonen.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('nophoto')
+    if (!id) return
+    Promise.resolve().then(() => setNotice(`Watch ${id} was saved, but it has no photo yet, so it will not appear in the public database list until you add one.`))
+    window.history.replaceState(null, '', '/admin')
+  }, [])
 
   useEffect(() => {
     const t = setTimeout(() => { setDebounced(search.trim()); setPage(0) }, 300)
@@ -75,17 +88,22 @@ export default function AdminPage() {
     if (status) q = q.eq('productie_status', status)
     if (noPhoto) q = q.or('image.is.null,image.eq.')
     if (noText) q = q.or('description.is.null,description.eq.')
-    const { data, count, error } = await q.order('id', { ascending: false }).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+    if (noCaliber) q = q.or('type_uurwerk.is.null,type_uurwerk.eq.')
+    if (noRef) q = q.or('model_id.is.null,model_id.eq.')
+    if (noYear) q = q.is('jaar_geintroduceerd', null)
+    const ordered = sort === 'name' ? q.order('modelnaam', { ascending: true }).order('id', { ascending: false })
+      : q.order('id', { ascending: sort === 'old' })
+    const { data, count, error } = await ordered.range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
     if (id !== reqId.current) return
     if (error) setError(error.message)
     setRows((data || []) as Row[])
     setTotal(count || 0)
     setLoading(false)
-  }, [supabase, debounced, type, status, noPhoto, noText, page])
+  }, [supabase, debounced, type, status, noPhoto, noText, noCaliber, noRef, noYear, sort, page])
   useEffect(() => { if (authed) Promise.resolve().then(fetchWatches) }, [authed, fetchWatches])
 
-  const filtered = !!(debounced || type || status || noPhoto || noText)
-  const reset = () => { setSearch(''); setType(''); setStatus(''); setNoPhoto(false); setNoText(false); setPage(0) }
+  const filtered = !!(debounced || type || status || noPhoto || noText || noCaliber || noRef || noYear)
+  const reset = () => { setSearch(''); setType(''); setStatus(''); setNoPhoto(false); setNoText(false); setNoCaliber(false); setNoRef(false); setNoYear(false); setPage(0) }
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
@@ -101,12 +119,21 @@ export default function AdminPage() {
             </h1>
             {counts && (
               <p className="text-[11px] text-[#AAA] mt-2">
-                {counts.noPhoto} without photo · {counts.noText} without description
+                <button type="button" onClick={() => { setNoPhoto(true); setPage(0) }} className="underline decoration-dotted hover:text-[#C9A84C]">{counts.noPhoto} without photo</button>
+                {' · '}
+                <button type="button" onClick={() => { setNoText(true); setPage(0) }} className="underline decoration-dotted hover:text-[#C9A84C]">{counts.noText} without description</button>
               </p>
             )}
           </div>
           <Link href="/admin/watch/new" className="px-6 py-3 bg-[#C9A84C] text-white text-[11px] tracking-[0.2em] uppercase hover:bg-[#B8973B] transition-colors rounded-sm">+ Add Watch</Link>
         </div>
+
+        {notice && (
+          <div role="status" className="mb-4 flex items-start justify-between gap-4 border border-amber-300 bg-amber-50 text-amber-900 text-xs px-4 py-3 rounded-sm">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} className="text-amber-700 hover:text-amber-900" aria-label="Dismiss">✕</button>
+          </div>
+        )}
 
         {/* SEARCH + FILTERS */}
         <div className="flex flex-wrap gap-3 items-stretch mb-4">
@@ -133,6 +160,20 @@ export default function AdminPage() {
           <label className="flex items-center gap-2 px-3 border border-[#D0C9BC] bg-white text-xs text-[#555] cursor-pointer">
             <input type="checkbox" checked={noText} onChange={e => { setNoText(e.target.checked); setPage(0) }} /> Without description
           </label>
+          <label className="flex items-center gap-2 px-3 border border-[#D0C9BC] bg-white text-xs text-[#555] cursor-pointer">
+            <input type="checkbox" checked={noCaliber} onChange={e => { setNoCaliber(e.target.checked); setPage(0) }} /> Without caliber
+          </label>
+          <label className="flex items-center gap-2 px-3 border border-[#D0C9BC] bg-white text-xs text-[#555] cursor-pointer">
+            <input type="checkbox" checked={noRef} onChange={e => { setNoRef(e.target.checked); setPage(0) }} /> Without reference
+          </label>
+          <label className="flex items-center gap-2 px-3 border border-[#D0C9BC] bg-white text-xs text-[#555] cursor-pointer">
+            <input type="checkbox" checked={noYear} onChange={e => { setNoYear(e.target.checked); setPage(0) }} /> Without year
+          </label>
+          <select value={sort} onChange={e => { setSort(e.target.value as 'new' | 'old' | 'name'); setPage(0) }} className={SEL} aria-label="Sort">
+            <option value="new">Newest first</option>
+            <option value="old">Oldest first</option>
+            <option value="name">Name A–Z</option>
+          </select>
           {filtered && <button onClick={reset} className="text-[10px] tracking-[0.2em] uppercase text-[#C9A84C] px-2">Reset</button>}
         </div>
         <p className="text-[11px] text-[#AAA] mb-4">
@@ -166,7 +207,7 @@ export default function AdminPage() {
                       <td className="px-4 py-3 text-[11px] text-[#888]">{w.type_uurwerk || '—'}</td>
                       <td className="px-4 py-3 text-[11px] text-[#888]">{w.jaar_geintroduceerd || '—'}</td>
                       <td className="px-4 py-3 text-[11px] text-[#888]">{w.productie_status || '—'}</td>
-                      <td className="px-4 py-3">{w.image ? <span className="text-[10px] text-green-500">✓</span> : <span className="text-[10px] text-red-300">none</span>}</td>
+                      <td className="px-4 py-3">{w.image ? <span className="text-[10px] text-green-500">✓</span> : <span title="Without a photo this watch is hidden in the public database list (only visible with 'Show no-image')" className="text-[10px] text-amber-600 whitespace-nowrap">no photo · hidden on site</span>}</td>
                       <td className="px-4 py-3">{w.description ? <span className="text-[10px] text-green-500">✓</span> : <span className="text-[10px] text-[#DDD]">—</span>}</td>
                       <td className="px-4 py-3">
                         <Link href={`/admin/watch/${w.id}/edit`} className="text-[10px] tracking-[0.15em] uppercase text-[#C9A84C] hover:text-[#B8973B] transition-colors">Edit →</Link>
